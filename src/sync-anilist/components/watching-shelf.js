@@ -2,7 +2,6 @@ import { showToast } from "../../shared/toast.js";
 import { Logger } from "../../shared/logger.js";
 import { iconHtml, Play, Clock, Check, Zap, Loader2, Link, Users, X, Minus, Plus, Trash2, MoreHorizontal } from "../../shared/icons.js";
 import { openTokenModal } from "../../shared/anilist/auth.js";
-import { simulateAgenticSearch } from "./agent-search.js";
 import { Settings } from "../settings.js";
 import { Buddy } from "../buddy.js";
 import { initBuddyPicker } from "./buddy-picker.js";
@@ -40,7 +39,7 @@ export function calculateEntryState(entry) {
   const status = media.status;
   const isRepeating = entry.status === "REPEATING";
 
-  let latestAired = 0;
+  let latestAired;
   if (nextAir?.episode) {
     latestAired = nextAir.episode - 1;
   } else if (status === "FINISHED") {
@@ -86,7 +85,7 @@ export function getEntrySortTier(entry) {
   const isResumeActive = Boolean(
     resume &&
     resume.percent > 0 &&
-    resume.percent < 88 &&
+    resume.percent < 85 &&
     resume.ep === state.nextToWatch
   );
 
@@ -158,7 +157,7 @@ function createCard(
   const isResumeActive = Boolean(
     resume &&
     resume.percent > 0 &&
-    resume.percent < 88 &&
+    resume.percent < 85 &&
     resume.ep === state.nextToWatch
   );
   const epTarget = state.hasUnwatchedAired ? state.nextToWatch : (state.progress || 1);
@@ -565,9 +564,7 @@ function createCard(
     if (epTarget) {
       sessionStorage.setItem("al_target_ep", String(epTarget));
     }
-    if (isResumeActive && resume?.time > 0) {
-      sessionStorage.setItem("al_resume_time", String(resume.time));
-    }
+
 
     card.classList.add("al-card-loading");
     const originalBtnHtml = btn.innerHTML;
@@ -585,14 +582,7 @@ function createCard(
 
       if (provider?.name === "AnimeUnity") {
         showToast(`🔍 Searching "${title}" on AnimeUnity...`, false, 2000);
-        const settings = Settings.get();
-        const ok = await simulateAgenticSearch(media, {
-          epTarget,
-          autoSelectDelay: settings.searchAutoSelectDelay
-        });
-        if (!ok) {
-          showToast(`⚠️ Could not find "${title}" on AnimeUnity`, true);
-        }
+        window.location.href = `/archivio?title=${encodeURIComponent(cleanTitle(title))}`;
       } else {
         showToast(`🔍 Searching "${title}" on AnimeSaturn...`);
         window.location.href = `/filter?key=${encodeURIComponent(cleanTitle(title))}`;

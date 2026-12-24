@@ -8,7 +8,6 @@ export function deriveDockState({
   media,
   activeEp = 0,
   isWatch = false,
-  autoTrackState = null,
   buddyData = null,
   myResume = null
 } = {}) {
@@ -17,7 +16,6 @@ export function deriveDockState({
   const total = media?.episodes || 0;
   const isRewatching = entry?.status === "REPEATING";
   const isWatchEp = Boolean(isWatch && activeEp > 0);
-  const isCounting = Boolean(autoTrackState?.isActive && autoTrackState.targetEp === activeEp);
 
   const isCurrentTracked = Boolean(isWatchEp && !isRewatching && progress > 0 && activeEp === progress);
   const isPast = Boolean(isWatchEp && !isRewatching && progress > 0 && activeEp < progress);
@@ -48,7 +46,6 @@ export function deriveDockState({
   let episodeMode = "detail";
   if (isWatchEp) {
     if (!entry) episodeMode = "add";
-    else if (isCounting) episodeMode = "counting";
     else if (isAhead || progress === 0) episodeMode = "pending";
     else if (isCurrentTracked) episodeMode = "tracked";
     else if (isPast) episodeMode = "past";
@@ -62,7 +59,6 @@ export function deriveDockState({
     total,
     isRewatching,
     isWatchEp,
-    isCounting,
     isCurrentTracked,
     isPast,
     isAhead,

@@ -1,6 +1,9 @@
 import { Storage } from "../storage.js";
 import { showToast } from "../toast.js";
 
+const reads = new Map();
+let retryAt = 0;
+
 export const AniListAPI = {
   url: "https://graphql.anilist.co",
   clientId: "43750",
@@ -19,6 +22,15 @@ export const AniListAPI = {
     const token = Storage.get("anilist_token");
     if (!token) return null;
 
+    if (Date.now() < retryAt) return null;
+    const key = query.startsWith("query") ? JSON.stringify([token, query, variables]) : null;
+    if (key && reads.has(key)) return reads.get(key);
+    const request = AniListAPI.request(query, variables, token, silent, onAuthError);
+    if (key) reads.set(key, request);
+    try { return await request; } finally { if (key) reads.delete(key); }
+  },
+
+  async request(query, variables, token, silent, onAuthError) {
     try {
       const res = await fetch(AniListAPI.url, {
         method: "POST",
@@ -30,6 +42,11 @@ export const AniListAPI = {
         keepalive: true
       });
 
+      if (res.status === 429) {
+        retryAt = Date.now() + (Number(res.headers.get("Retry-After")) || 60) * 1000;
+        if (!silent) showToast("AniList is busy. Try again later.", true);
+        return null;
+      }
       const { data, errors } = await res.json();
       if (errors) {
         const first = errors[0];

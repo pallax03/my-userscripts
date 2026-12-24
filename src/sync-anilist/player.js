@@ -25,7 +25,6 @@ export function initPlayer() {
   let lastSkipTime = 0;
   let pendingResumeSeek = null;
   let activeResumeTarget = null;
-  let hasConfirmedResume = false;
   let activeGuardInterval = null;
   let hasReportedPlayerReady = false;
   let lastNativeTimestampKey = "";
@@ -105,7 +104,7 @@ export function initPlayer() {
       const target = activeResumeTarget;
       setTimeout(() => {
         const currentPos = getPos();
-        if (currentPos < 5) {
+        if (activeResumeTarget === target && currentPos < 5) {
           Logger.info(`↺ Anti-reset guard: restoring playhead to ${target}s`);
           seekTo(target);
         }
@@ -117,12 +116,10 @@ export function initPlayer() {
     if (typeof target !== "number" || target <= 0) return;
     const cur = getPos();
     // Companion mode: if video is already playing past 5s (e.g. site native resume), do not fight or overwrite
-    if (cur > 5 && Math.abs(cur - target) < 15) {
-      hasConfirmedResume = true;
+    if (cur > 5) {
       return;
     }
 
-    hasConfirmedResume = false;
     activeResumeTarget = target;
     const dur = getDuration();
 
@@ -137,7 +134,6 @@ export function initPlayer() {
           seekTo(target);
         }
         if (getPos() >= Math.max(5, target - 15)) {
-          hasConfirmedResume = true;
           try {
             window.top.postMessage({ type: "AL_RESUME_CONFIRMED", time: target }, "*");
           } catch (_) {}

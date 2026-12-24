@@ -124,7 +124,7 @@ export const openTokenModal = (onTokenSaved) => {
 };
 
 function showFallbackModal(oauthUrl, onTokenSaved) {
-  const { modal, close } = createModal({
+  const { modal } = createModal({
     id: "al-token-modal",
     icon: KeyRound,
     title: "Connect AniList",

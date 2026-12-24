@@ -1,4 +1,4 @@
-// Local E2E: loads the built userscript in isolated Chrome with GM_* shims and the .env test token.
+// Local E2E: loads the built userscript in isolated Chrome with GM_* shims.
 // Usage: node scripts/e2e.mjs <url> [out.png] [--mobile]
 import { chromium, devices } from "playwright-core";
 import fs from "fs";
@@ -9,7 +9,7 @@ const mobile = process.argv.includes("--mobile");
 const code = fs.readFileSync("dist/sync-anilist.user.js", "utf8");
 
 const shim = `
-  const __store = ${JSON.stringify({ anilist_token: process.env.DEBUGGING_ANILIST_TOKEN || "" })};
+  const __store = {};
   window.GM_getValue = (k) => __store[k];
   window.GM_setValue = (k, v) => { __store[k] = v; };
   window.GM_deleteValue = (k) => { delete __store[k]; };

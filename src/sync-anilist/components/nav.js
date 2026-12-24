@@ -76,9 +76,7 @@ export function renderNav(currentUser, callbacks, provider = null) {
     e.stopPropagation();
     pill.classList.toggle("is-expanded");
   });
-  document.addEventListener("click", (e) => {
-    if (!pill.contains(e.target)) pill.classList.remove("is-expanded");
-  });
+
 
   pill.querySelector("#al-home-menu-logout")?.addEventListener("click", (e) => {
     e.stopPropagation();

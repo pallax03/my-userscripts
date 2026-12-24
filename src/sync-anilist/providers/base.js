@@ -1,4 +1,3 @@
-import { Storage } from "../../shared/storage.js";
 
 /**
  * Strips release tags, language labels, and bracket info while preserving season numbers
@@ -187,7 +186,7 @@ export function generateSearchCandidates(media) {
     // 1. Extract distinctive subtitle/title components separated by ":" or "-"
     if (raw.includes(":") || raw.includes(" - ") || raw.includes(" – ")) {
       const parts = raw
-        .split(/[:–\-]+/)
+        .split(/[:–-]+/)
         .map((p) => cleanTitle(p.trim()))
         .filter((p) => p && p.length >= 3);
 
@@ -281,13 +280,13 @@ export class BaseProvider {
     return null;
   }
 
-  highlightEpisodes(trackedProgress) {}
+  highlightEpisodes() {}
 
   getActiveEpisode() {
     return null;
   }
 
-  async resolveTargetUrl(media, targetEp = 1) {
+  async resolveTargetUrl() {
     return null;
   }
 }

@@ -333,7 +333,7 @@ try {
     const iframe = document.createElement("iframe");
     iframe.srcdoc = "<script>window.receivedSeek = null; window.addEventListener('message', e => { if (e.data?.type === 'AL_RESUME_SEEK') window.receivedSeek = e.data.target; }); window.top.postMessage({ type: 'AL_PLAYER_READY', duration: 1500 }, '*');</" + "script>";
     document.body.appendChild(iframe);
-    await new Promise((r) => setTimeout(r, 850));
+    await new Promise((r) => setTimeout(r, 1250));
     return iframe.contentWindow?.receivedSeek ?? null;
   });
   assert.equal(resumeSeekTarget, 420, "Opening Ep 6 with saved resume dispatches AL_RESUME_SEEK to 420s");
@@ -351,6 +351,23 @@ try {
   await page.waitForTimeout(500);
   const progressMut = state.mutations.slice(beforeMutations).find((m) => m.progress === 6);
   assert.ok(progressMut, "85% playback on Ep 6 incremented AniList progress to 6");
+
+  // The outgoing player may pause after Inertia changes the URL.
+  const beforeNext = state.mutations.length;
+  await page.evaluate(() => {
+    const next = window.structuredClone(window.history.state);
+    next.page.props.episode.number = "7";
+    window.history.pushState(next, "", "/anime/12-one-piece/50575");
+  });
+  const outgoing = page.frames().find(frame => frame.parentFrame());
+  await outgoing.evaluate(() => {
+    for (const duration of [0, 1440]) {
+      window.top.postMessage({ type: "AL_PLAYBACK_STATE", currentTime: 1320, duration, isPaused: true }, "*");
+    }
+  });
+  await page.waitForTimeout(900);
+  assert.equal(state.mutations.length, beforeNext, "Late episode 6 playback must not save episode 7");
+  assert.equal(await page.evaluate(() => window.localStorage.getItem("al_resume_21")), null);
 
   // Watch Ep 3 (older episode when progress=6) -> simulate 90% playback -> MUST NOT overwrite progress
   await page.goto("https://animeunity.cx/anime/12-one-piece/50571", { waitUntil: "domcontentloaded" });
@@ -412,7 +429,7 @@ try {
   });
   await page.waitForTimeout(500);
   const rewatchMut = state.mutations.slice(beforeCompletedRewatch).find((m) => m.progress === 1 && m.status === "REPEATING");
-  assert.ok(rewatchMut, "Finishing Ep. 1 (>= 85%) of a COMPLETED anime auto-switches AniList to REPEATING Ep. 1");
+  assert.equal(rewatchMut, undefined, "Finishing Ep. 1 (>= 85%) of a COMPLETED anime keeps COMPLETED");
 
   assert.deepEqual(errors, [], "Zero uncaught pageerrors on desktop");
   await ctx.close();

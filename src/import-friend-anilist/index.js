@@ -4,7 +4,7 @@ import { showToast } from "../shared/toast.js";
 import { AniListAPI } from "../shared/anilist/api.js";
 import { handleUrlToken, getTodayDate, openTokenModal } from "../shared/anilist/auth.js";
 import { iconHtml, KeyRound, Plus, Trash2, ChevronDown, Sliders } from "../shared/icons.js";
-import { STATUS_CONFIG } from "./ui.js";
+import { STATUS_CONFIG } from "../shared/anilist/statuses.js";
 import { openFriendPreferencesModal } from "./components/preferences-modal.js";
 
 handleUrlToken();
@@ -197,12 +197,12 @@ export const App = {
     const params = {
       mediaId,
       status,
-      progress: isCompleted ? totalEpisodes || 0 : undefined
+      progress: isCompleted ? totalEpisodes || userEntries.get(mediaId)?.media?.episodes || undefined : undefined
     };
 
     if (isCompleted) {
-      params.completedAt = getTodayDate();
-      params.startedAt = getTodayDate();
+      if (!userEntries.get(mediaId)?.completedAt?.year) params.completedAt = getTodayDate();
+      if (!userEntries.get(mediaId)?.startedAt?.year) params.startedAt = getTodayDate();
     }
 
     const res = await AniListAPI.saveEntry(params);

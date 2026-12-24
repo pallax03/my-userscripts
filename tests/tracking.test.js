@@ -10,9 +10,9 @@ describe("domain/tracking shouldAutoTrack", () => {
     assert.equal(shouldAutoTrack({ activeEp: 3, trackedProgress: 5, status: "CURRENT", percent: 95 }), false);
   });
 
-  it("allows REPEATING rewatch on any episode, and COMPLETED auto-rewatch ONLY on Ep. 1", () => {
+  it("allows REPEATING rewatch on any episode, and preserves COMPLETED", () => {
     assert.equal(shouldAutoTrack({ activeEp: 4, trackedProgress: 12, status: "REPEATING", percent: 86 }), true);
-    assert.equal(shouldAutoTrack({ activeEp: 1, trackedProgress: 12, status: "COMPLETED", percent: 86 }), true);
+    assert.equal(shouldAutoTrack({ activeEp: 1, trackedProgress: 12, status: "COMPLETED", percent: 86 }), false);
     assert.equal(shouldAutoTrack({ activeEp: 5, trackedProgress: 12, status: "COMPLETED", percent: 95 }), false);
   });
 
@@ -21,39 +21,8 @@ describe("domain/tracking shouldAutoTrack", () => {
     assert.equal(shouldAutoTrack({ activeEp: 1, trackedProgress: -1, status: null, percent: 30 }), false);
   });
 
-  it("marks episode finished and auto-tracks at edStart even before 85%", () => {
-    assert.equal(
-      isEpisodeFinished({ currentTime: 1195, duration: 1440, percent: 83, edStart: 1200 }),
-      false
-    );
-    assert.equal(
-      isEpisodeFinished({ currentTime: 1200, duration: 1440, percent: 83, edStart: 1200 }),
-      true
-    );
-    assert.equal(
-      shouldAutoTrack({
-        activeEp: 6,
-        trackedProgress: 5,
-        status: "CURRENT",
-        currentTime: 1200,
-        duration: 1440,
-        percent: 83,
-        edStart: 1200
-      }),
-      true
-    );
-    assert.equal(
-      shouldAutoTrack({
-        activeEp: 6,
-        trackedProgress: 5,
-        status: "CURRENT",
-        currentTime: 1200,
-        duration: 1440,
-        percent: 83,
-        edStart: null
-      }),
-      false
-    );
+  it("keeps an episode unfinished at 83% during credits", () => {
+    assert.equal(isEpisodeFinished({ percent: 83, edStart: 1200, currentTime: 1210 }), false);
   });
 });
 

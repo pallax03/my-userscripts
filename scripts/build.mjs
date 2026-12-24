@@ -4,7 +4,6 @@ import fs from "fs";
 import path from "path";
 
 try { process.loadEnvFile(); } catch (_) {}
-try { process.loadEnvFile(".env.example"); } catch (_) {}
 
 const isWatch = process.argv.includes("--watch") || process.argv.includes("-w");
 
@@ -60,7 +59,7 @@ async function run() {
   console.log(`🚀 ${isWatch ? "Watching" : "Building"} ${scripts.length} userscripts with Vite...\n`);
 
   for (const s of scripts) {
-    const watcher = await build({
+    await build({
       configFile: false,
       plugins: [
         monkey({

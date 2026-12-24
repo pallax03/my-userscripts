@@ -29,15 +29,6 @@ jobs:
           manifest-file: .release-please-manifest.json
           target-branch: master
 
-      - name: Auto-merge Release PR
-        if: ${{ steps.release.outputs.pr }}
-        run: |
-          PR_NUM="${{ fromJson(steps.release.outputs.pr).number }}"
-          echo "Release PR #$PR_NUM detected. Attempting to merge or enable auto-merge..."
-          gh pr merge --merge "$PR_NUM" || gh pr merge --auto --merge "$PR_NUM" || echo "Auto-merge could not be set automatically. Check repo settings."
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-
       - name: Checkout master
         if: ${{ steps.release.outputs.releases_created == 'true' }}
         uses: actions/checkout@v7
@@ -49,7 +40,7 @@ jobs:
         if: ${{ steps.release.outputs.releases_created == 'true' }}
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
