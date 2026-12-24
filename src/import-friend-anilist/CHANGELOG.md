@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/pallax03/my-userscripts/compare/import-friend-anilist-v0.3.0...import-friend-anilist-v0.3.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* isolate episode playback and streamline AniList userscripts ([ee1409b](https://github.com/pallax03/my-userscripts/commit/ee1409b9c7b117f9cef12f62d47e378217c99917))
+
 ## [0.3.0](https://github.com/pallax03/my-userscripts/compare/import-friend-anilist-v0.2.0...import-friend-anilist-v0.3.0) (2026-10-19)
 
 
