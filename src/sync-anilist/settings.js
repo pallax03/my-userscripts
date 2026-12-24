@@ -10,21 +10,11 @@ export const Settings = {
     const shelfFilterSync = Storage.get("al_shelf_filter_sync");
 
     return {
-      autoTrack: true, // Fixed at 85% Video Completion
-      trackTrigger: "completion",
-      completionThreshold: 85,
-      autoResume: true,
-      crossDeviceSync: true,
-      delay: 0,
-      preventRewind: false, // Standardized: always false
       autoSkip: autoSkip === true || autoSkip === "true",
       communityAniSkip: true,
       skipFallbackDuration: 85,
-      language: "sub",
-      homeShelf: true, // Always enabled
       shelfFilterUnwatched: shelfFilterUnwatched === true || shelfFilterUnwatched === "true",
       shelfFilterSync: shelfFilterSync === true || shelfFilterSync === "true",
-      searchAutoSelectDelay: 5,
       defaultBuddy: defaultBuddy ? String(defaultBuddy).trim() : ""
     };
   },

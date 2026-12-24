@@ -3,11 +3,7 @@ import { Logger } from "../../shared/logger.js";
 import { showToast } from "../../shared/toast.js";
 import {
   iconHtml,
-  Check,
   X,
-  Clock,
-  ThumbsUp,
-  ThumbsDown,
   Loader2,
   Tv
 } from "../../shared/icons.js";

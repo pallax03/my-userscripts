@@ -67,20 +67,18 @@ export const Buddy = {
     }
 
     try {
-      const [followingP1, followingP2, followersP1, followersP2] = await Promise.all([
-        AniListAPI.getUserFollowing(id, 1).catch(() => null),
-        AniListAPI.getUserFollowing(id, 2).catch(() => null),
-        AniListAPI.getUserFollowers(id, 1).catch(() => null),
-        AniListAPI.getUserFollowers(id, 2).catch(() => null)
+      async function loadUsers(method, field) {
+        const first = await method(id, 1);
+        const users = first?.Page?.[field] || [];
+        if (!first?.Page?.pageInfo?.hasNextPage) return users;
+        const second = await method(id, 2);
+        return users.concat(second?.Page?.[field] || []);
+      }
+      const lists = await Promise.all([
+        loadUsers(AniListAPI.getUserFollowing, "following"),
+        loadUsers(AniListAPI.getUserFollowers, "followers")
       ]);
-
-      const rawList = [
-        ...(followingP1?.Page?.following || []),
-        ...(followingP2?.Page?.following || []),
-        ...(followersP1?.Page?.followers || []),
-        ...(followersP2?.Page?.followers || [])
-      ];
-
+      const rawList = lists.flat();
       const userMap = new Map();
       for (const u of rawList) {
         if (u && u.name && !userMap.has(u.name.toLowerCase())) {
@@ -213,7 +211,7 @@ export function computeBuddySyncState({
     typeof buddyResume.time === "number" &&
     buddyResume.time > 10 &&
     buddyResume.ep === targetProgress + 1 &&
-    buddyResumePercent < 90
+    buddyResumePercent < 85
   );
 
   const validBuddyResume = !canSyncCompleted && isValidResume ? buddyResume : null;

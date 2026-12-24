@@ -109,6 +109,8 @@
 			setTimeout(() => el.remove(), 300);
 		}, duration);
 	}
+	var reads = new Map();
+	var retryAt = 0;
 	var AniListAPI = {
 		url: "https://graphql.anilist.co",
 		clientId: "43750",
@@ -124,8 +126,24 @@
 		async call(query, variables = {}, { silent = false, onAuthError = null } = {}) {
 			const token = Storage.get("anilist_token");
 			if (!token) return null;
+			if (Date.now() < retryAt) return null;
+			const key = query.startsWith("query") ? JSON.stringify([
+				token,
+				query,
+				variables
+			]) : null;
+			if (key && reads.has(key)) return reads.get(key);
+			const request = AniListAPI.request(query, variables, token, silent, onAuthError);
+			if (key) reads.set(key, request);
 			try {
-				const { data, errors } = await (await fetch(AniListAPI.url, {
+				return await request;
+			} finally {
+				if (key) reads.delete(key);
+			}
+		},
+		async request(query, variables, token, silent, onAuthError) {
+			try {
+				const res = await fetch(AniListAPI.url, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
@@ -136,7 +154,13 @@
 						variables
 					}),
 					keepalive: true
-				})).json();
+				});
+				if (res.status === 429) {
+					retryAt = Date.now() + (Number(res.headers.get("Retry-After")) || 60) * 1e3;
+					if (!silent) showToast("AniList is busy. Try again later.", true);
+					return null;
+				}
+				const { data, errors } = await res.json();
 				if (errors) {
 					const first = errors[0];
 					if (first?.status === 401 || first?.message?.includes("Invalid token")) {
@@ -437,7 +461,7 @@
 		showFallbackModal(oauthUrl, finishAuth);
 	};
 	function showFallbackModal(oauthUrl, onTokenSaved) {
-		const { modal, close } = createModal({
+		const { modal } = createModal({
 			id: "al-token-modal",
 			icon: KeyRound,
 			title: "Connect AniList",
@@ -765,11 +789,11 @@
 			const params = {
 				mediaId,
 				status,
-				progress: isCompleted ? totalEpisodes || 0 : void 0
+				progress: isCompleted ? totalEpisodes || userEntries.get(mediaId)?.media?.episodes || void 0 : void 0
 			};
 			if (isCompleted) {
-				params.completedAt = getTodayDate();
-				params.startedAt = getTodayDate();
+				if (!userEntries.get(mediaId)?.completedAt?.year) params.completedAt = getTodayDate();
+				if (!userEntries.get(mediaId)?.startedAt?.year) params.startedAt = getTodayDate();
 			}
 			const res = await AniListAPI.saveEntry(params);
 			if (res?.SaveMediaListEntry) {

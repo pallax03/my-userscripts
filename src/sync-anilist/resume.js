@@ -145,7 +145,7 @@ export function resolveResumeAction({
         : r.duration > 0
           ? (r.time / r.duration) * 100
           : 0;
-    return percent < 90;
+    return Number.isFinite(r.duration) && r.duration > 0 && r.time / r.duration < 0.85 && percent < 85;
   };
 
   const localValid = isValid(localResume);

@@ -30,10 +30,8 @@ export function renderActions(
     defaultBuddy = "",
     buddyData = null,
     myResume = null,
-    provider = null,
     activeEp = 0,
     trackedProgress = -1,
-    autoTrackState = null,
     isWatch = false,
     resumeTarget = 0
   } = {}
@@ -73,7 +71,6 @@ export function renderActions(
     buddyData?.resume?.time,
     myResume?.ep,
     myResume?.time,
-    autoTrackState?.isActive ? autoTrackState.countdown : -1,
     resumeTarget || 0,
     viewer?.name
   ].join("::");
@@ -122,7 +119,6 @@ export function renderActions(
     total,
     isRewatching,
     isWatchEp,
-    isCounting,
     isCurrentTracked,
     isAhead,
     isPast,
@@ -132,7 +128,7 @@ export function renderActions(
     buddyResumeToApply,
     canDecrement,
     canIncrement
-  } = deriveDockState({ media, activeEp, isWatch, autoTrackState, buddyData, myResume });
+  } = deriveDockState({ media, activeEp, isWatch, buddyData, myResume });
   const buddyAvatar = Buddy.getAvatar(currentBuddy) || buddyData?.avatar || "https://anilist.co/img/icons/icon.svg";
 
   const statusMap = {
@@ -152,14 +148,6 @@ export function renderActions(
         ${iconHtml(Plus, { width: 12, height: 12 })}
         <span>Add</span>
       </button>
-    `;
-  } else if (isCounting) {
-    actionBtnHtml = `
-      <button type="button" class="al-dock-btn is-counting" id="al-ep-save" title="Auto-saving in ${autoTrackState.countdown}s">
-        ${iconHtml(Zap, { width: 12, height: 12, class: "al-pulse" })}
-        <span>Save Ep. ${activeEp} (${autoTrackState.countdown}s)</span>
-      </button>
-      <button type="button" class="al-dock-step-btn danger" id="al-ep-cancel-track" title="Cancel auto-save">✕</button>
     `;
   } else if (isAhead || progress === 0) {
     actionBtnHtml = `
@@ -286,9 +274,6 @@ export function renderActions(
   bar.querySelector("#al-ep-inc")?.addEventListener("click", () => {
     actions.onStepProgress?.(progress + 1);
   });
-  bar.querySelector("#al-ep-cancel-track")?.addEventListener("click", () => {
-    actions.onCancelCountdown?.();
-  });
   bar.querySelector("#al-bar-buddy-sync")?.addEventListener("click", () => {
     if (typeof actions.onBuddySync === "function" && buddyData) {
       actions.onBuddySync({
@@ -307,11 +292,7 @@ export function renderActions(
     e.stopPropagation();
     menu?.classList.toggle("show");
   });
-  document.addEventListener("click", (e) => {
-    if (!bar.contains(e.target)) {
-      menu?.classList.remove("show");
-    }
-  });
+
 
   bar.querySelector("#al-dock-menu-logout")?.addEventListener("click", () => {
     menu?.classList.remove("show");

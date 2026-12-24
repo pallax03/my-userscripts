@@ -13,12 +13,8 @@ export function isEpisodeFinished({
   percent = 0,
   isEnded = false,
   threshold = 85,
-  edStart = null
 } = {}) {
   if (isEnded) return true;
-  if (typeof edStart === "number" && Number.isFinite(edStart) && edStart > 0 && currentTime >= edStart) {
-    return true;
-  }
   const effectivePercent = percent > 0 ? percent : (duration > 0 ? (currentTime / duration) * 100 : 0);
   return effectivePercent >= threshold;
 }
@@ -35,14 +31,12 @@ export function shouldAutoTrack({
   percent = 0,
   isEnded = false,
   threshold = 85,
-  edStart = null,
   isCancelled = false
 }) {
   if (!activeEp || activeEp <= 0 || isCancelled) return false;
-  if (!isEpisodeFinished({ currentTime, duration, percent, isEnded, threshold, edStart })) return false;
+  if (!isEpisodeFinished({ currentTime, duration, percent, isEnded, threshold })) return false;
 
-  const isCompletedEp1Rewatch = status === "COMPLETED" && activeEp === 1;
-  return activeEp > trackedProgress || status === "REPEATING" || isCompletedEp1Rewatch;
+  return status !== "COMPLETED" && (activeEp > trackedProgress || status === "REPEATING");
 }
 
 /**

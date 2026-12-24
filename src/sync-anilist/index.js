@@ -1,3 +1,4 @@
+import { getProvider } from "./providers/index.js";
 import "./styles.scss";
 import { Storage } from "../shared/storage.js";
 import { showToast } from "../shared/toast.js";
@@ -5,7 +6,7 @@ import { Logger } from "../shared/logger.js";
 import { AniListAPI } from "../shared/anilist/api.js";
 import { handleOAuthRedirect, handleUrlToken, getTodayDate, openTokenModal } from "../shared/anilist/auth.js";
 import { cleanTitle, extractSeason } from "./providers/base.js";
-import { getProvider, getCurrentProvider } from "./providers/index.js";
+
 import { Settings } from "./settings.js";
 import { Resume, resolveResumeAction, isResumeEligibleEpisode } from "./resume.js";
 import { shouldAutoTrack, isEpisodeFinished, computeProgressUpdate } from "./domain/tracking.js";
@@ -14,7 +15,7 @@ import { renderActions } from "./components/actions.js";
 import { renderWatchingShelf } from "./components/watching-shelf.js";
 import { Buddy, computeBuddySyncState } from "./buddy.js";
 import { iconHtml, Play } from "../shared/icons.js";
-import { checkSkipIntro, initSkipIntroTop, renderAutoSkipButton, getActiveSkipSegments } from "./components/skip-intro.js";
+import { checkSkipIntro, initSkipIntroTop, renderAutoSkipButton } from "./components/skip-intro.js";
 import { initPlayer } from "./player.js";
 import { renderCrossSwitch } from "./components/cross-switch.js";
 
@@ -31,33 +32,18 @@ let homeFetching = false;
 let homeSyncNotifs = [];
 let currentBuddyData = null;
 
-let autoTrackTimer = null;
-let countdownInterval = null;
-const autoTrackState = {
-  isActive: false,
-  countdown: 0,
-  targetEp: 0,
-  preventRewind: false
-};
 const cancelledEps = new Set();
+const isHome = () => provider?.isHome() || false;
+let syncVersion = 0;
+let mediaPath = "";
+let seekTimer;
+let seekFrame;
+let seekKey;
 
-const isHome = () => {
-  return provider ? provider.isHome() : false;
-};
-
-function cancelAutoTrack() {
-  if (autoTrackTimer) clearTimeout(autoTrackTimer);
-  if (countdownInterval) clearInterval(countdownInterval);
-  autoTrackTimer = null;
-  countdownInterval = null;
-  autoTrackState.isActive = false;
-  autoTrackState.countdown = 0;
-  autoTrackState.targetEp = 0;
-}
-
+let savingNotes = null;
 let lastNotesSyncTime = 0;
 let lastSyncedResumeTime = 0;
-let hasTriggeredPlayTrack = false;
+
 let pendingResumeTarget = null;
 let pendingResumeEp = null;
 let resumedEpKey = null;
@@ -80,26 +66,10 @@ function prepareResumeTarget(force = false) {
   const activeEp = provider?.getActiveEpisode?.() || 1;
   const currentKey = getResumeKey(activeEp);
   if (resumedEpKey === currentKey && !force) return;
-  const settings = Settings.get();
-  if (!settings.autoResume) {
-    pendingResumeTarget = null;
-    pendingResumeEp = null;
-    return;
-  }
 
-  const sessionTime = sessionStorage.getItem("al_resume_time");
-  const sessionTargetEp = sessionStorage.getItem("al_target_ep");
+
   let targetTime = null;
-
-  if (sessionTime) {
-    const parsedTime = parseInt(sessionTime, 10);
-    const parsedEp = sessionTargetEp ? parseInt(sessionTargetEp, 10) : null;
-    if ((!parsedEp || parsedEp === activeEp) && isResumeEligibleEpisode({ trackedProgress, activeEp })) {
-      targetTime = parsedTime;
-    }
-  }
-
-  if (!targetTime && currentMedia) {
+  if (currentMedia) {
     const decision = resolveResumeAction({
       trackedProgress,
       activeEp,
@@ -135,53 +105,55 @@ function prepareResumeTarget(force = false) {
 
 function dispatchResumeSeek(targetWindow = null) {
   const activeEp = pendingResumeEp || provider?.getActiveEpisode?.() || 1;
-  if (!pendingResumeTarget || !Settings.get().autoResume || resumedEpKey === getResumeKey(activeEp)) return;
+  if (!pendingResumeTarget || resumedEpKey === getResumeKey(activeEp)) return;
 
   const payload = { type: "AL_RESUME_SEEK", target: pendingResumeTarget };
   const win = targetWindow || lastPlayerWindow;
 
-  if (win) {
+  if (!win || (seekKey === getResumeKey(activeEp) && seekFrame === win)) return;
+  clearTimeout(seekTimer);
+  seekFrame = win;
+  seekKey = getResumeKey(activeEp);
+  seekTimer = setTimeout(() => {
+    if (pendingResumeTarget !== payload.target || provider?.getActiveEpisode() !== activeEp || lastObservedCurrentTime > 5 || win !== lastPlayerWindow) return;
     try {
       win.postMessage(payload, "*");
     } catch (_) {}
-  } else {
-    document.querySelectorAll("iframe").forEach((frame) => {
-      try {
-        frame.contentWindow?.postMessage(payload, "*");
-      } catch (_) {}
-    });
-  }
+  }, 1000);
 }
 
 async function syncResumeToNotes(mediaId, ep, currentTime, duration) {
-  if (!currentMedia?.mediaListEntry || !Settings.get().crossDeviceSync) return;
+  if (!currentMedia?.mediaListEntry) return;
   const curNotes = currentMedia.mediaListEntry.notes || "";
   const updated = Resume.apply(curNotes, { ep, time: currentTime, duration });
   if (updated === curNotes) return;
 
-  currentMedia.mediaListEntry.notes = updated;
+  const entry = currentMedia.mediaListEntry;
+  if (savingNotes === entry) return;
+  savingNotes = entry;
   try {
-    await AniListAPI.saveEntry({
-      mediaId,
-      notes: updated
-    });
-  } catch (_) {}
+    const result = await AniListAPI.saveEntry({ mediaId, notes: updated });
+    if (result?.SaveMediaListEntry && (entry.notes || "") === curNotes) entry.notes = updated;
+  } finally {
+    if (savingNotes === entry) savingNotes = null;
+  }
 }
 
 function handlePlaybackState({ currentTime, duration, isPaused, isEnded }) {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime) || currentTime < 0 || currentTime > duration) return;
   lastObservedCurrentTime = typeof currentTime === "number" ? currentTime : 0;
-  if (!currentMedia || isHome() || !provider?.isWatchPage?.()) return;
+  if (mediaPath !== location.pathname || !currentMedia || isHome() || !provider?.isWatchPage?.()) return;
   const activeEp = provider?.getActiveEpisode?.() || 1;
-  const settings = Settings.get();
+  if (activeEp !== lastActiveEp) return;
   const percent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const isEligible = isEpisodeEligibleForResume(activeEp);
-  const edStart = getActiveSkipSegments().ed?.start || null;
-  const threshold = settings.completionThreshold || 85;
-  const finished = isEpisodeFinished({ currentTime, duration, percent, isEnded, threshold, edStart });
+
+  const threshold = 85;
+  const finished = isEpisodeFinished({ currentTime, duration, percent, isEnded, threshold });
   const alreadyTrackedOrCancelled = cancelledEps.has(activeEp) || !isEligible;
 
-  // Companion mode: yield only if video is already near target or playing deep past 20s
-  if (currentTime > 5 && (!pendingResumeTarget || Math.abs(currentTime - pendingResumeTarget) <= 15 || currentTime > 20)) {
+  // Respect playback already restored by the site.
+  if (currentTime > 5) {
     resumedEpKey = getResumeKey(activeEp);
     pendingResumeTarget = null;
   }
@@ -199,15 +171,14 @@ function handlePlaybackState({ currentTime, duration, isPaused, isEnded }) {
   // 2. Refresh UI on pause & sync resume to notes (only for active Watching/Rewatching, unfinished)
   const entryStatus = currentMedia?.mediaListEntry?.status;
   if (isPaused) {
-    if (!alreadyTrackedOrCancelled && !finished && entryStatus !== "COMPLETED" && settings.autoResume && currentUser?.id && currentTime > 5) {
+    if (!alreadyTrackedOrCancelled && !finished && entryStatus !== "COMPLETED" && currentUser?.id && currentTime > 5) {
       syncResumeToNotes(currentMedia.id, activeEp, currentTime, duration);
     }
     App.render();
   }
 
-  // 3. Trigger: Video Completion (ED start, >= 85%, or isEnded) via pure domain rule
+  // 3. Trigger: Video Completion (>= 85% or ended) via pure domain rule
   if (
-    settings.autoTrack &&
     shouldAutoTrack({
       activeEp,
       trackedProgress,
@@ -217,18 +188,18 @@ function handlePlaybackState({ currentTime, duration, isPaused, isEnded }) {
       percent,
       isEnded,
       threshold,
-      edStart,
+
       isCancelled: cancelledEps.has(activeEp)
     })
   ) {
     cancelledEps.add(activeEp);
-    Resume.clearLocal(currentMedia.id);
-    App.setProgress(activeEp);
+    if (currentUser?.id) App.setProgress(activeEp);
+    else cancelledEps.delete(activeEp);
     return;
   }
 
   // 4. Cloud Sync to notes (periodic while playing, only if unfinished)
-  if (!alreadyTrackedOrCancelled && !finished && entryStatus !== "COMPLETED" && settings.autoResume && currentUser?.id && currentTime > 15) {
+  if (!alreadyTrackedOrCancelled && !finished && entryStatus !== "COMPLETED" && currentUser?.id && currentTime > 15) {
     const now = Date.now();
     const timeDiff = Math.abs(currentTime - lastSyncedResumeTime);
     if (now - lastNotesSyncTime >= 60000 && timeDiff >= 15) {
@@ -241,9 +212,13 @@ function handlePlaybackState({ currentTime, duration, isPaused, isEnded }) {
 
 function handleActiveEpisodeChange(newActiveEp) {
   if (!newActiveEp || newActiveEp === lastActiveEp) return;
+  clearTimeout(seekTimer);
+  seekKey = null;
+  lastPlayerWindow = null;
+  lastNotesSyncTime = 0;
+  lastSyncedResumeTime = 0;
   lastActiveEp = newActiveEp;
-  cancelAutoTrack();
-  hasTriggeredPlayTrack = false;
+
   resumedEpKey = null;
   lastObservedCurrentTime = 0;
 
@@ -484,7 +459,6 @@ function renderHome() {
         return;
       }
       await App.setProgress(ep, mediaId, isCompleted ? "COMPLETED" : null, { buddyResume });
-      await loadHomeWatching();
     },
     onClearResume: async (entry) => {
       const mediaId = entry?.media?.id;
@@ -501,7 +475,6 @@ function renderHome() {
     onAdjustProgress: async (mediaId, targetEp) => {
       if (!mediaId) return;
       await App.setProgress(Math.max(0, targetEp), mediaId);
-      await loadHomeWatching();
     },
     onRemoveEntry: async (entry) => {
       if (!entry?.id) return;
@@ -553,16 +526,17 @@ export const App = {
     if (data?.Viewer) {
       currentUser = data.Viewer;
       Buddy.setViewer(currentUser);
-      if (currentUser.id) Buddy.getFollowingCached(currentUser.id);
+
       if (isHome()) loadHomeWatching();
       App.render();
     }
   },
 
   logout() {
-    cancelAutoTrack();
+
     Storage.del("anilist_token");
     Buddy.setViewer(null);
+    ++syncVersion;
     currentUser = null;
     currentMedia = null;
     homeEntries = null;
@@ -596,20 +570,19 @@ export const App = {
     if (buddyResume && typeof buddyResume.time === "number" && buddyResume.time > 10) {
       const appliedNotes = Resume.apply(entry?.notes || "", buddyResume);
       params.notes = appliedNotes;
-      if (entry) entry.notes = appliedNotes;
-      Resume.setLocal(id, buddyResume);
     } else {
       if (entry?.notes && entry.notes.includes("[resume:")) {
         const cleared = Resume.clear(entry.notes);
         params.notes = cleared;
-        if (entry) entry.notes = cleared;
       }
-      Resume.clearLocal(id);
+
     }
 
     const res = await AniListAPI.saveEntry(params);
+    if (!res?.SaveMediaListEntry && currentMedia?.id === id) cancelledEps.delete(newProgress);
     if (res?.SaveMediaListEntry) {
-      cancelledEps.delete(newProgress);
+      if (buddyResume) Resume.setLocal(id, buddyResume);
+      else Resume.clearLocal(id);
       const isRewind = trackedProgress > 0 && newProgress < trackedProgress;
       const toastMsg = isReset
         ? `Progress reset to Ep. 0 (${AniListAPI.statuses[targetStatus] || targetStatus})`
@@ -620,7 +593,11 @@ export const App = {
             : `Episode ${newProgress} saved`;
       showToast(toastMsg);
       if (isSinglePage) {
-        App.sync();
+        if (currentMedia?.id === id) {
+          currentMedia.mediaListEntry = { ...entry, ...res.SaveMediaListEntry };
+          trackedProgress = res.SaveMediaListEntry.progress;
+          App.render();
+        }
       } else {
         await loadHomeWatching();
       }
@@ -738,16 +715,11 @@ export const App = {
         }
       },
       onSave: (ep) => {
-        cancelAutoTrack();
+
         App.setProgress(ep);
       },
-      onCancelCountdown: () => {
-        if (autoTrackState.targetEp) cancelledEps.add(autoTrackState.targetEp);
-        cancelAutoTrack();
-        App.render();
-      },
       onStepProgress: async (targetEp) => {
-        cancelAutoTrack();
+
         if (activeEp && targetEp < activeEp) cancelledEps.add(activeEp);
         await App.setProgress(Math.max(0, targetEp));
       }
@@ -760,7 +732,6 @@ export const App = {
       provider,
       activeEp,
       trackedProgress,
-      autoTrackState,
       isWatch,
       resumeTarget: pendingResumeTarget || 0
     });
@@ -773,6 +744,8 @@ export const App = {
   },
 
   async sync() {
+    const version = ++syncVersion;
+    const path = location.pathname;
     if (isHome()) return;
 
     if (!Storage.get("anilist_token")) {
@@ -788,30 +761,34 @@ export const App = {
       App.render();
 
       const info = provider?.getAnimeInfo() || {};
+      let media = null;
       if (info.anilistId) {
-        currentMedia = (await AniListAPI.getMediaById(info.anilistId))?.Media || null;
+        media = (await AniListAPI.getMediaById(info.anilistId))?.Media || null;
       }
-      if (!currentMedia && info.malId) {
-        currentMedia = (await AniListAPI.getMediaByMalId(info.malId))?.Media || null;
+      if (!media && info.malId) {
+        media = (await AniListAPI.getMediaByMalId(info.malId))?.Media || null;
       }
-      if (!currentMedia && typeof provider?.fetchRemoteMetadata === "function") {
+      if (!media && typeof provider?.fetchRemoteMetadata === "function") {
         const remote = await provider.fetchRemoteMetadata();
         if (remote?.anilistId) {
-          currentMedia = (await AniListAPI.getMediaById(remote.anilistId))?.Media || null;
+          media = (await AniListAPI.getMediaById(remote.anilistId))?.Media || null;
         } else if (remote?.malId) {
-          currentMedia = (await AniListAPI.getMediaByMalId(remote.malId))?.Media || null;
+          media = (await AniListAPI.getMediaByMalId(remote.malId))?.Media || null;
         }
       }
-      if (!currentMedia && info.romajiTitle) {
-        currentMedia = await findMediaByTitle(info.romajiTitle, info.totalEp);
+      if (!media && info.romajiTitle) {
+        media = await findMediaByTitle(info.romajiTitle, info.totalEp);
       }
-      if (!currentMedia && info.title) {
-        currentMedia = await findMediaByTitle(info.title, info.totalEp);
+      if (!media && info.title) {
+        media = await findMediaByTitle(info.title, info.totalEp);
       }
-      if (!currentMedia && currentTitle) {
-        currentMedia = await findMediaByTitle(currentTitle, info.totalEp);
+      if (!media && currentTitle) {
+        media = await findMediaByTitle(currentTitle, info.totalEp);
       }
 
+      if (version !== syncVersion || path !== location.pathname) return;
+      currentMedia = media;
+      mediaPath = path;
       // Auto-learn cache mapping for active provider
       if (currentMedia?.id) {
         if (provider?.name === "AnimeUnity") {
@@ -845,10 +822,10 @@ export const App = {
         lastSyncedMediaId = currentMedia.id;
         lastActiveEp = 0;
         lastObservedCurrentTime = 0;
-        hasTriggeredPlayTrack = false;
+
         lastPlayerWindow = null;
         cancelledEps.clear();
-        cancelAutoTrack();
+
       }
 
       trackedProgress = currentMedia?.mediaListEntry ? currentMedia.mediaListEntry.progress : -1;
@@ -857,6 +834,7 @@ export const App = {
       const buddyName = Buddy.extract(currentMedia?.mediaListEntry?.notes);
       if (buddyName && currentMedia?.id) {
         const buddyEntry = await Buddy.getBuddyMediaEntry(buddyName, currentMedia.id);
+        if (version !== syncVersion || path !== location.pathname) return;
         const buddyEp = buddyEntry?.progress || 0;
         const isBuddyCompleted = buddyEntry?.status === "COMPLETED" || (buddyEntry?.media?.episodes && buddyEp >= buddyEntry.media.episodes);
         currentBuddyData = {
@@ -877,6 +855,7 @@ export const App = {
         if (malId && ep > 0) {
           checkSkipIntro(malId, ep);
         }
+        if (ep > 0) handleActiveEpisodeChange(ep);
         if (ep > 0 && resumedEpKey !== getResumeKey(ep)) {
           prepareResumeTarget();
           if (pendingResumeTarget) {
@@ -908,8 +887,10 @@ export const App = {
     } catch (err) {
       Logger.warn("Error during AniList sync:", err);
     } finally {
-      isMediaLoading = false;
-      App.render();
+      if (version === syncVersion) {
+        isMediaLoading = false;
+        App.render();
+      }
     }
   },
 
@@ -919,6 +900,7 @@ export const App = {
     prepareResumeTarget();
 
     window.addEventListener("message", (e) => {
+      if (["AL_PLAYBACK_STATE", "PLAYER_EVENT", "AL_RESUME_CONFIRMED"].includes(e.data?.type) && e.source !== window && e.source !== lastPlayerWindow) return;
       if (e.data?.type === "AL_AUTH_SUCCESS" && e.data.token) {
         Storage.set("anilist_token", e.data.token);
         showToast("✓ AniList Connected!");
@@ -934,7 +916,8 @@ export const App = {
           isEnded: d.reason === "complete"
         });
       } else if (e.data?.type === "AL_PLAYER_READY" || e.data?.type === "AU_FRAME_READY") {
-        if (e.source) lastPlayerWindow = e.source;
+        if (!Array.from(document.querySelectorAll("iframe")).some(frame => frame.contentWindow === e.source)) return;
+        lastPlayerWindow = e.source;
         if (!provider?.isWatchPage?.()) return;
         const ep = provider?.getActiveEpisode?.() || 0;
         if (ep > 0 && resumedEpKey !== getResumeKey(ep)) {
@@ -944,11 +927,7 @@ export const App = {
           // Give native site resume brief grace period before applying cross-device AniList fallback
           if (pendingResumeTarget) {
             const targetWin = e.source || lastPlayerWindow;
-            setTimeout(() => {
-              if (resumedEpKey !== getResumeKey(ep) && pendingResumeTarget) {
-                dispatchResumeSeek(targetWin);
-              }
-            }, 600);
+            dispatchResumeSeek(targetWin);
           }
         }
       } else if (e.data?.type === "AL_RESUME_CONFIRMED") {
@@ -971,8 +950,8 @@ export const App = {
     const handlePageExit = () => {
       if (currentMedia && currentUser?.id && currentMedia.mediaListEntry?.status !== "COMPLETED") {
         const local = Resume.getLocal(currentMedia.id);
-        const edStart = getActiveSkipSegments().ed?.start || null;
-        const threshold = Settings.get().completionThreshold || 85;
+
+        const threshold = 85;
         if (
           local &&
           local.time > 15 &&
@@ -983,7 +962,7 @@ export const App = {
             duration: local.duration,
             percent: local.percent,
             threshold,
-            edStart
+
           })
         ) {
           syncResumeToNotes(currentMedia.id, local.ep, local.time, local.duration);
@@ -999,19 +978,11 @@ export const App = {
     window.addEventListener("beforeunload", handlePageExit);
     window.addEventListener("pagehide", handlePageExit);
 
-    Settings.subscribe((settings) => {
-      if (!settings.autoTrack) {
-        cancelAutoTrack();
-      }
-      App.render();
-    });
+    Settings.subscribe(() => App.render());
 
     document.addEventListener("click", (e) => {
-      document.querySelectorAll("#al-nav-dropdown, #al-nav-m-dropdown").forEach((d) => {
-        if (!d.contains(e.target) && !e.target.closest("#al-nav-desktop, #al-nav-mobile")) {
-          d.classList.remove("show");
-        }
-      });
+      if (!e.target.closest("#al-home-user-pill")) document.getElementById("al-home-user-pill")?.classList.remove("is-expanded");
+      if (!e.target.closest("#al-control-bar")) document.getElementById("al-dock-menu")?.classList.remove("show");
 
       const epClick = e.target.closest(".episode-wrapper .episode-item, .ep-tile, a[href*='/ep-'], #video-bottom a.prev, #video-bottom a.next, .wt-btn");
       if (epClick) {

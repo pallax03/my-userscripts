@@ -19,7 +19,7 @@ function requestJson(url, options = {}) {
         url,
         headers: options.headers || {},
         data: options.body || null,
-        timeout: 8000,
+        timeout: 2500,
         onload: (res) => {
           if (res.status >= 200 && res.status < 300) {
             try {
@@ -35,7 +35,7 @@ function requestJson(url, options = {}) {
         ontimeout: () => resolve(null)
       });
     } else {
-      fetch(url, options)
+      fetch(url, { ...options, signal: AbortSignal.timeout(2500) })
         .then((r) => (r.ok ? r.json() : null))
         .then(resolve)
         .catch(() => resolve(null));
@@ -57,7 +57,7 @@ function requestText(url, options = {}) {
         url,
         headers: options.headers || {},
         data: options.body || null,
-        timeout: 8000,
+        timeout: 2500,
         onload: (res) => {
           if (res.status >= 200 && res.status < 400) {
             resolve(res.responseText || "");
@@ -69,7 +69,7 @@ function requestText(url, options = {}) {
         ontimeout: () => resolve(null)
       });
     } else {
-      fetch(url, options)
+      fetch(url, { ...options, signal: AbortSignal.timeout(2500) })
         .then((r) => (r.ok ? r.text() : null))
         .then(resolve)
         .catch(() => resolve(null));
@@ -132,11 +132,31 @@ export function getCandidateBaseUrls(providerName, storedBase = "", currentHostn
   return candidates;
 }
 
-function getTargetBaseUrl(providerName) {
+async function getTargetBaseUrl(providerName) {
   const config = PROVIDER_DOMAINS[providerName];
-  const storedBase = config ? Storage.get(config.storageKey) : "";
-  const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
-  return getCandidateBaseUrls(providerName, storedBase, currentHost)[0] || "";
+  const known = getCandidateBaseUrls(providerName, Storage.get(config.storageKey), location.hostname);
+  const family = providerName.toLowerCase();
+  const valid = value => new RegExp(`^https://(?:www\\.)?${family}\\.[a-z]{2,}$`).test(value);
+  async function check(base) {
+    if (!valid(base)) return false;
+    const data = await requestJson(`${base}/api/search?q=naruto`);
+    return Array.isArray(providerName === "AnimeUnity" ? data?.data : data?.results);
+  }
+  const candidates = new Set(known);
+  if (await check(known[0])) return known[0];
+  candidates.delete(known[0]);
+  if (providerName === "AnimeSaturn") {
+    const html = await requestText("https://www.animesaturn.me/");
+    const links = new DOMParser().parseFromString(html || "", "text/html").links;
+    for (const link of links) if (valid(link.origin)) candidates.add(link.origin);
+  }
+  for (const base of candidates) {
+    if (await check(base)) {
+      Storage.set(config.storageKey, base);
+      return base;
+    }
+  }
+  throw new Error("Provider unavailable");
 }
 
 /**
@@ -146,7 +166,7 @@ function getTargetBaseUrl(providerName) {
  * @returns {Promise<string>}
  */
 export async function resolveSaturnUrl(media, targetEp = 1) {
-  const asBase = getTargetBaseUrl("AnimeSaturn");
+  const asBase = await getTargetBaseUrl("AnimeSaturn");
   if (!media?.id) return asBase;
 
   const pref = Storage.get("al_pref_language") || "sub";
@@ -210,7 +230,7 @@ export async function resolveSaturnUrl(media, targetEp = 1) {
  * @returns {Promise<string>}
  */
 export async function resolveUnityUrl(media, targetEp = 1) {
-  const auBase = getTargetBaseUrl("AnimeUnity");
+  const auBase = await getTargetBaseUrl("AnimeUnity");
   if (!media?.id) return auBase;
 
   const pref = Storage.get("al_pref_language") || "sub";
@@ -279,11 +299,6 @@ export async function resolveUnityUrl(media, targetEp = 1) {
  * @param {number} options.activeEp
  * @param {Object} options.provider
  */
-const FAVICONS = {
-  AnimeSaturn: "https://www.animesaturn.cx/assets/img/favicon/favicon-96x96.png",
-  AnimeUnity: "https://www.animeunity.cx/favicon.ico"
-};
-
 export function renderCrossSwitch({ media, activeEp = 0, provider = null } = {}) {
   const isUnity = provider?.name === "AnimeUnity";
   const targetSiteName = isUnity ? "AnimeSaturn" : "AnimeUnity";
@@ -309,15 +324,8 @@ export function renderCrossSwitch({ media, activeEp = 0, provider = null } = {})
     container.appendChild(btn);
   }
 
-  const faviconUrl = FAVICONS[targetSiteName];
   btn.title = `Watch on ${targetSiteName} (Ep. ${targetEp})`;
-  btn.innerHTML = `<img src="${faviconUrl}" alt="${targetSiteName}" />`;
-  const img = btn.querySelector("img");
-  if (img) {
-    img.onerror = () => {
-      btn.innerHTML = iconHtml(targetIcon, { width: 16, height: 16 });
-    };
-  }
+  btn.innerHTML = iconHtml(targetIcon, { width: 16, height: 16 });
 
   // Bind single click handler
   btn.onclick = async (e) => {
@@ -342,14 +350,8 @@ export function renderCrossSwitch({ media, activeEp = 0, provider = null } = {})
       Logger.error("Cross switch error:", err);
     }
 
-    // Fallback search redirection
-    const auBase = getTargetBaseUrl("AnimeUnity");
-    const asBase = getTargetBaseUrl("AnimeSaturn");
-    const title = media.title?.english || media.title?.romaji || media.title?.userPreferred || "";
-    if (isUnity) {
-      window.location.href = `${asBase}/filter?key=${encodeURIComponent(cleanTitle(title))}`;
-    } else {
-      window.location.href = `${auBase}/archivio?title=${encodeURIComponent(cleanTitle(title))}`;
-    }
+    btn.classList.remove("is-loading");
+    btn.innerHTML = iconHtml(targetIcon, { width: 16, height: 16 });
+    showToast("Provider unavailable. Open the site once to update its address.", true);
   };
 }

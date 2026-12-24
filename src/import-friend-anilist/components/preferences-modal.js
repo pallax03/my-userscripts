@@ -1,6 +1,6 @@
 import { createModal } from "../../shared/modal.js";
 import { iconHtml, Sliders, Check, LogOut } from "../../shared/icons.js";
-import { STATUS_CONFIG } from "../ui.js";
+import { STATUS_CONFIG } from "../../shared/anilist/statuses.js";
 
 export function openFriendPreferencesModal({
   currentUser,

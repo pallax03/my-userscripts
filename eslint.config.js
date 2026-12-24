@@ -37,6 +37,7 @@ export default [
         Node: "readonly",
         Image: "readonly",
         AbortController: "readonly",
+        AbortSignal: "readonly",
         structuredClone: "readonly",
         getComputedStyle: "readonly",
         confirm: "readonly",
