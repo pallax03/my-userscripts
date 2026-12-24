@@ -11,5 +11,6 @@
       "package-name": "import-friend-anilist",
       "component": "import-friend-anilist"
     }
-  }
+  },
+  "last-release-sha": "b5b214da22218ee7d926ea9b0c811d33133d9fe2"
 }
