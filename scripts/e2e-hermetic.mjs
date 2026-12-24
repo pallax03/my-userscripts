@@ -459,6 +459,50 @@ try {
   assert.ok(mMenu && mMenu.x >= 0 && mMenu.x + mMenu.width <= 375 && mMenu.height > 100, `iPhone SE PFP menu fully visible within 375px (${JSON.stringify(mMenu)})`);
 
   await mobileCtx.close();
+  const budget = await browser.newContext();
+  const budgetState = { ...state, notes: "", status: "CURRENT", progress: 5, mutations: [] };
+  await setupRoutes(budget, budgetState);
+  await budget.addInitScript(`${shim}; document.addEventListener("DOMContentLoaded", () => { ${code} });`);
+  const episode = await budget.newPage();
+  const queries = [];
+  episode.on("request", request => {
+    if (request.url() === "https://graphql.anilist.co/") queries.push(request.postDataJSON().query);
+  });
+  await episode.goto("https://animeunity.cx/anime/12-one-piece/50574");
+  await episode.waitForSelector("#al-bar-status");
+  await episode.waitForTimeout(800);
+  assert.equal(queries.length, 2, "Opening an episode without a Buddy needs Viewer and Media");
+  await episode.evaluate(() => window.postMessage({ type: "AL_PLAYBACK_STATE", currentTime: 1320, duration: 1440 }, "*"));
+  await episode.waitForFunction(() => document.querySelector(".al-dock-al-value")?.textContent.includes("6/1122"));
+  assert.equal(queries.length, 3, "Completing an episode adds only one mutation");
+  await budget.close();
+
+  const friendCode = fs.readFileSync("dist/import-friend-anilist.user.js", "utf8");
+  const friend = await browser.newPage();
+  const friendSaves = [];
+  await friend.route("**/*", async route => {
+    if (route.request().url().startsWith("https://graphql.anilist.co")) {
+      const { query, variables } = route.request().postDataJSON();
+      const entry = { id: 8, mediaId: 21, status: "CURRENT", startedAt: {year: 2020}, progress: 7 };
+      let data;
+      if (query.includes("Viewer")) data = { Viewer: { id: 1, name: "Me" } };
+      else if (query.includes("SaveMediaListEntry")) {
+        friendSaves.push(variables);
+        data = { SaveMediaListEntry: { ...entry, ...variables } };
+      } else data = { MediaListCollection: { lists: [{ entries: [entry] }] } };
+      return route.fulfill({ json: { data } });
+    }
+    return route.fulfill({contentType: "text/html", body: '<div class="entry-card"><a href="/anime/21">Anime</a></div>'});
+  });
+  await friend.addInitScript(`${shim}; document.addEventListener("DOMContentLoaded", () => { ${friendCode} });`);
+  await friend.goto("https://anilist.co/user/Friend/animelist");
+  await friend.locator(".al-btn-arrow").click();
+  await friend.locator('[data-status="COMPLETED"].al-drop-opt').click();
+  await friend.waitForSelector('.al-split-box[data-status="COMPLETED"]');
+  assert.equal(friendSaves.length, 1);
+  assert.equal(friendSaves[0].progress, undefined, "Unknown total preserves progress");
+  assert.equal(friendSaves[0].startedAt, undefined, "Existing start date is preserved");
+  await friend.close();
   console.log("✅ Hermetic E2E suite passed (Home, Detail, Resume Chip, 85% Sync, Old-Ep Guard, iPhone SE 375px Bounds)");
 } finally {
   await browser.close();

@@ -4729,6 +4729,7 @@
 	var resumedEpKey = null;
 	var lastObservedCurrentTime = 0;
 	var lastPlayerWindow = null;
+	var playerPath = "";
 	var lastSyncedMediaId = null;
 	var resumeLoadingToastKey = null;
 	function getResumeKey(activeEp) {
@@ -4878,7 +4879,7 @@
 		if (!newActiveEp || newActiveEp === lastActiveEp) return;
 		clearTimeout(seekTimer);
 		seekKey = null;
-		lastPlayerWindow = null;
+		if (playerPath !== location.pathname) lastPlayerWindow = null;
 		lastNotesSyncTime = 0;
 		lastSyncedResumeTime = 0;
 		lastActiveEp = newActiveEp;
@@ -5392,7 +5393,7 @@
 					lastSyncedMediaId = currentMedia.id;
 					lastActiveEp = 0;
 					lastObservedCurrentTime = 0;
-					lastPlayerWindow = null;
+					if (playerPath !== path) lastPlayerWindow = null;
 					cancelledEps.clear();
 				}
 				trackedProgress = currentMedia?.mediaListEntry ? currentMedia.mediaListEntry.progress : -1;
@@ -5468,6 +5469,7 @@
 				} else if (e.data?.type === "AL_PLAYER_READY" || e.data?.type === "AU_FRAME_READY") {
 					if (!Array.from(document.querySelectorAll("iframe")).some((frame) => frame.contentWindow === e.source)) return;
 					lastPlayerWindow = e.source;
+					playerPath = location.pathname;
 					if (!provider?.isWatchPage?.()) return;
 					const ep = provider?.getActiveEpisode?.() || 0;
 					if (ep > 0 && resumedEpKey !== getResumeKey(ep)) {
