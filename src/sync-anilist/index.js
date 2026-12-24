@@ -49,6 +49,7 @@ let pendingResumeEp = null;
 let resumedEpKey = null;
 let lastObservedCurrentTime = 0;
 let lastPlayerWindow = null;
+let playerPath = "";
 let lastSyncedMediaId = null;
 let resumeLoadingToastKey = null;
 
@@ -214,7 +215,7 @@ function handleActiveEpisodeChange(newActiveEp) {
   if (!newActiveEp || newActiveEp === lastActiveEp) return;
   clearTimeout(seekTimer);
   seekKey = null;
-  lastPlayerWindow = null;
+  if (playerPath !== location.pathname) lastPlayerWindow = null;
   lastNotesSyncTime = 0;
   lastSyncedResumeTime = 0;
   lastActiveEp = newActiveEp;
@@ -823,7 +824,7 @@ export const App = {
         lastActiveEp = 0;
         lastObservedCurrentTime = 0;
 
-        lastPlayerWindow = null;
+        if (playerPath !== path) lastPlayerWindow = null;
         cancelledEps.clear();
 
       }
@@ -918,6 +919,7 @@ export const App = {
       } else if (e.data?.type === "AL_PLAYER_READY" || e.data?.type === "AU_FRAME_READY") {
         if (!Array.from(document.querySelectorAll("iframe")).some(frame => frame.contentWindow === e.source)) return;
         lastPlayerWindow = e.source;
+        playerPath = location.pathname;
         if (!provider?.isWatchPage?.()) return;
         const ep = provider?.getActiveEpisode?.() || 0;
         if (ep > 0 && resumedEpKey !== getResumeKey(ep)) {
