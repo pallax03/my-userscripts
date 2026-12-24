@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.1](https://github.com/pallax03/my-userscripts/compare/sync-anilist-v1.7.0...sync-anilist-v1.7.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* general fix ([c36955e](https://github.com/pallax03/my-userscripts/commit/c36955ecfd78807ef3dc2c8223831db0d3a945ec))
+* isolate episode playback and streamline AniList userscripts ([ee1409b](https://github.com/pallax03/my-userscripts/commit/ee1409b9c7b117f9cef12f62d47e378217c99917))
+* **sync-anilist:** retain a player ready before metadata arrives ([adefbe2](https://github.com/pallax03/my-userscripts/commit/adefbe2c418dbfde1b76199f67da978633f2ffb0))
+
 ## [1.7.0](https://github.com/pallax03/my-userscripts/compare/sync-anilist-v1.6.0...sync-anilist-v1.7.0) (2026-11-19)
 
 
