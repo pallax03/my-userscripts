@@ -38,7 +38,11 @@ jobs:
 
   merge-release:
     needs: verify
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release-please--branches--master'
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'release-please--branches--master' ||
+       github.head_ref == 'release-please--branches--master--components--my-userscripts')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
