@@ -13,7 +13,7 @@
 
 The guide saves the client ID and access token in each installed script's manager storage. Each browser needs setup once. If a token expires, choose **Connect AniList** again. To switch apps, reopen the guide and edit the ID. **Remove settings** clears the credentials for the scripts currently enabled on that page.
 
-For existing users, approve the new site permission if requested and reconnect once with your personal client. Preferences and saved positions are retained. The manager checks for updates on its own schedule. Leave automatic updates enabled. Safari users need a manager supporting persistent cross-site GM storage.
+For existing users, approve the new site permission if requested and reconnect once with your personal client. Preferences and saved positions are retained. The manager checks for updates on its own schedule. Leave automatic updates enabled. Safari Userscripts supports the same guide. Each Safari device needs its own authorization.
 
 ## Development
 
@@ -22,7 +22,7 @@ Use Node.js 22. Install dependencies with `npm ci`, have Chrome available or set
 - `npm run dev` watches the sources locally.
 - `npm run build` generates the guide, callback, both userscripts and metadata plus SHA-256 checksums in `_site/`.
 - `npm run check` runs lint, unit tests, build, validation and the offline Chrome and WebKit suites. Use `PW_ENGINE=webkit npm run test:e2e` to run a single engine after building.
-- `npm run sync:icloud` explicitly copies both builds to the configured Safari directory. See `.env.example`.
+- Set `SAFARI_USERSCRIPTS_ICLOUD_DIR` in your local `.env` to copy both scripts to Safari automatically on build and each rebuilt script during `npm run dev`. See `.env.example` for a path with spaces. Set `SAFARI_ANILIST_CLIENT_ID` in the same file to preconfigure your personal copies. The iCloud folder distributes the scripts to Mac and iPhone. The extension stores the authorization on each device. Public builds and CI keep the generic configuration. `npm run sync:icloud` requests a build with a required destination.
 
 ## Release process
 

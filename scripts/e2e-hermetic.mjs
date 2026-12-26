@@ -40,7 +40,7 @@ function inertiaHtml(pageObj, extraBody = "") {
   const encoded = JSON.stringify(pageObj).replace(/&/g, "&amp;").replace(/'/g, "&#39;");
   return `<!doctype html>
 <html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AnimeUnity Mock</title></head>
+<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="style-src 'self'"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AnimeUnity Mock</title></head>
 <body>
   <div id="app" data-page='${encoded}'>
     <main><div class="container"><h1>Mock AnimeUnity</h1>${extraBody}</div></main>
@@ -658,7 +658,7 @@ try {
       } else data = { MediaListCollection: { lists: [{ entries: [entry] }] } };
       return route.fulfill({ json: { data } });
     }
-    return route.fulfill({contentType: "text/html", body: '<div class="entry-card"><a href="/anime/21">Anime</a></div>'});
+    return route.fulfill({contentType: "text/html", headers:{"Content-Security-Policy":"style-src 'self'"}, body: '<div class="entry-card"><a href="/anime/21">Anime</a></div>'});
   });
   await friend.addInitScript(`${shim}; document.addEventListener("DOMContentLoaded", () => { ${friendCode} });`);
   await friend.goto("https://anilist.co/user/Friend/animelist");

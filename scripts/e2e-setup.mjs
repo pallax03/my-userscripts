@@ -10,7 +10,7 @@ const executablePath = [process.env.PW_CHROME_PATH, "/Applications/Google Chrome
 const browser = engine === "webkit" ? await webkit.launch() : await chromium.launch({executablePath});
 
 try {
-  for (const count of [0,1,2]) {
+  for (const {count, modern} of [{count:0},{count:1},{count:2},{count:2,modern:true}]) {
     const page = await browser.newPage({locale:count === 1 ? "it-IT" : "en-US", viewport:{width:320,height:680}});
     page.setDefaultTimeout(5000);
     const errors = [];
@@ -42,16 +42,24 @@ try {
       await page.addInitScript({content:`(() => {
         if (!location.href.startsWith("${SITE}")) return;
         const key = name => "mock:${script.name}:" + name;
-        const GM_getValue = (name, fallback) => sessionStorage.getItem(key(name)) ?? fallback;
-        const GM_setValue = (name, value) => sessionStorage.setItem(key(name),value);
-        const GM_deleteValue = name => sessionStorage.removeItem(key(name));
-        const GM_addStyle = () => {};
+        const get = (name, fallback) => sessionStorage.getItem(key(name)) ?? fallback;
+        const set = (name, value) => sessionStorage.setItem(key(name),value);
+        const del = name => sessionStorage.removeItem(key(name));
+        const GM_getValue = ${modern ? "undefined" : "get"};
+        const GM_setValue = set;
+        const GM_deleteValue = del;
+        const later = fn => async (...args) => {
+          await new Promise(resolve => setTimeout(resolve,30));
+          return fn(...args);
+        };
+        const GM = {getValue:later(get),setValue:later(set),deleteValue:later(del)};
         document.addEventListener("DOMContentLoaded", () => { ${source} });
       })();`});
     }
     await page.goto(SITE);
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.ok(await fits());
+    if (modern) await page.getByText("Installed",{exact:true}).first().waitFor();
     assert.equal(await page.locator("a[href$='.user.js']").count(),2-count);
     if (count) {
       await page.click("#next");
@@ -63,7 +71,7 @@ try {
       assert.equal(page.url(),SITE);
       await page.fill("input","123456");
       await page.press("input","Enter");
-      await page.click("a");
+      await page.getByRole("link",{name:"Authorize",exact:true}).click();
       await page.getByText("Mock Viewer").waitFor();
       assert.equal(page.url(),CALLBACK);
       assert.equal(await page.evaluate(() => window.localStorage.length),0);
@@ -74,15 +82,19 @@ try {
       await page.locator("#reset").waitFor();
       assert.equal(await page.getByText(count === 1 ? "Collegato" : "Connected",{exact:true}).count(),count);
       await page.reload();
+      await page.locator("#reset").waitFor();
       await page.click("#next");
       assert.equal(await page.inputValue("input"),"123456");
       rejectState = true;
       await page.click("#next");
-      await page.click("a");
+      await page.getByRole("link",{name:"Authorize",exact:true}).click();
       await page.getByRole("heading",{name:count === 1 ? "Collegamento incompleto" : "Connection incomplete"}).waitFor();
       await page.click("#next");
+      await page.waitForURL(SITE);
       page.once("dialog", dialog => dialog.accept());
       await page.click("#reset");
+      await page.locator("#reset").waitFor({state:"hidden"});
+      await page.waitForFunction(() => !Object.keys(window.sessionStorage).some(key => key.includes(":al_personal_client")));
       await page.reload();
       assert.equal(await page.locator("#reset:visible").count(),0);
     }

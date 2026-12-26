@@ -1,3 +1,5 @@
+import { cachedSafariToken, clearCredential } from "./anilist/credentials.js";
+
 export const Storage = {
   get: (k) => {
     let raw = null;
@@ -11,7 +13,7 @@ export const Storage = {
       }
     } catch (_) {}
 
-    if (k === "anilist_token") return raw;
+    if (k === "anilist_token") return raw ?? cachedSafariToken();
     if (raw === null) {
       try {
         raw = localStorage.getItem(k);
@@ -49,6 +51,11 @@ export const Storage = {
   },
 
   del: (k) => {
+    if (k === "anilist_token") {
+      clearCredential(k).catch(error => console.warn("Unable to clear AniList credentials", error.name));
+      try { localStorage.removeItem(k); } catch { /* Legacy storage may be unavailable. */ }
+      return;
+    }
     try { if (typeof GM_deleteValue === "function") GM_deleteValue(k); } catch (_) {}
     try { localStorage.removeItem(k); } catch (_) {}
   },

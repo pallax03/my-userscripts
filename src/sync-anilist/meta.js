@@ -84,7 +84,7 @@ export default (version) => ({
     updateURL: "https://pallax03.github.io/my-userscripts/dist/sync-anilist.meta.js",
     downloadURL: "https://pallax03.github.io/my-userscripts/dist/sync-anilist.user.js",
     grant: [
-      "GM_getValue",
+      "GM.getValue", "GM.setValue", "GM.deleteValue", "GM_getValue",
       "GM_setValue",
       "GM_deleteValue",
       "GM_xmlhttpRequest",

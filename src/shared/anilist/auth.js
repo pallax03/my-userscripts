@@ -1,4 +1,5 @@
 import { SITE, CALLBACK, CLIENT, PENDING, TOKEN, validAttempt, validClient } from "./config.js";
+import { readCredential, writeCredential, clearCredential, refreshCredentials, configuredClient } from "./credentials.js";
 import { showToast } from "../toast.js";
 
 export const getTodayDate = () => {
@@ -6,10 +7,11 @@ export const getTodayDate = () => {
   return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() };
 };
 
-export function migrateAuth() {
+export async function migrateAuth() {
   // Older releases mirrored a shared application's token into each site's storage.
   try { localStorage.removeItem(TOKEN); } catch { /* Storage can be disabled. */ }
-  if (!validClient(GM_getValue(CLIENT))) GM_deleteValue(TOKEN);
+  if (!validClient(await readCredential(CLIENT))) await clearCredential(TOKEN);
+  await refreshCredentials();
 }
 
 // Each installed userscript has its own GM storage. Only the exact setup and
@@ -19,54 +21,81 @@ export function setupPage(script) {
   const path = location.origin + location.pathname;
   if (window.top !== window || ![SITE, CALLBACK].includes(path)) return true;
 
-  function report(status) {
-    document.dispatchEvent(new CustomEvent("al:status", {detail:JSON.stringify({
-      script, status, id:GM_getValue(CLIENT, ""), connected:!!GM_getValue(TOKEN)
-    })}));
+  async function report(status, state) {
+    const id = await configuredClient();
+    const connected = !!await readCredential(TOKEN);
+    document.dispatchEvent(new CustomEvent("al:status", {detail:JSON.stringify({script, status, id, connected, state})}));
   }
 
-  document.addEventListener("al:discover", () => report("ready"));
-  if (path === SITE) {
-    document.addEventListener("al:reset", () => {
-      for (const key of [TOKEN, CLIENT, PENDING]) GM_deleteValue(key);
-      report("reset");
-    });
-    document.addEventListener("al:begin", event => {
-      const attempt = JSON.parse(event.detail);
-      if (!validAttempt(attempt, attempt.state)) return;
-      GM_setValue(PENDING, event.detail);
-      if (GM_getValue(PENDING) === event.detail) report("pending");
-    });
-  } else {
-    document.addEventListener("al:complete", event => {
-      const {state, token} = JSON.parse(event.detail);
-      const pending = JSON.parse(GM_getValue(PENDING, "null"));
-      if (!validAttempt(pending, state) || typeof token !== "string" || !token) return;
-      GM_deleteValue(PENDING);
-      GM_deleteValue(TOKEN);
-      GM_setValue(CLIENT, pending.id);
-      GM_setValue(TOKEN, token);
-      if (GM_getValue(CLIENT) === pending.id && GM_getValue(TOKEN) === token) report("saved");
+  function listen(command, handler) {
+    document.addEventListener("al:" + command, event => {
+      Promise.resolve().then(() => handler(event)).catch(() => report("error"));
     });
   }
-  report("ready");
+
+  listen("discover", () => report("ready"));
+  if (path === SITE) {
+    listen("reset", async () => {
+      for (const key of [TOKEN, CLIENT, PENDING]) await clearCredential(key);
+      await report("reset");
+    });
+    listen("begin", async event => {
+      const attempt = JSON.parse(event.detail);
+      if (!validAttempt(attempt, attempt?.state)) return;
+      await writeCredential(PENDING, event.detail);
+      if (await readCredential(PENDING) === event.detail) await report("pending", attempt.state);
+    });
+  } else {
+    let saving = false;
+    listen("complete", async event => {
+      if (saving) return;
+      saving = true;
+      try {
+        const {state, token} = JSON.parse(event.detail);
+        const pending = JSON.parse(await readCredential(PENDING, "null"));
+        if (!validAttempt(pending, state) || typeof token !== "string" || !token) return;
+        await clearCredential(PENDING);
+        await clearCredential(TOKEN);
+        await writeCredential(CLIENT, pending.id);
+        await writeCredential(TOKEN, token);
+        if (await readCredential(CLIENT) === pending.id && await readCredential(TOKEN) === token) await report("saved", state);
+      } finally {
+        saving = false;
+      }
+    });
+  }
+  report("ready").catch(() => {});
   return true;
 }
 
 export function openTokenModal(onTokenSaved) {
-  const destination = validClient(GM_getValue(CLIENT)) ? SITE + "?connect=1" : SITE;
-  const popup = window.open(destination, "_blank");
-  if (!popup) {
-    location.assign(destination);
-    return;
+  const popup = window.open("about:blank", "_blank");
+  if (popup) popup.opener = null;
+  connect().catch(() => {
+    popup?.close();
+    showToast("Unable to connect AniList", true);
+  });
+
+  async function connect() {
+    const client = await configuredClient();
+    const destination = validClient(client) ? SITE + "?connect=1" : SITE;
+    if (!popup) {
+      location.assign(destination);
+      return;
+    }
+    const previous = await readCredential(TOKEN);
+    popup.location.replace(destination);
+    const deadline = Date.now() + 600000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 750));
+      const token = await readCredential(TOKEN);
+      if (token && token !== previous) {
+        await refreshCredentials();
+        onTokenSaved?.();
+        return;
+      }
+      if (popup.closed) break;
+    }
+    showToast("Connection cancelled. Try again.", true);
   }
-  popup.opener = null;
-  const deadline = Date.now() + 600000;
-  const timer = setInterval(() => {
-    const connected = GM_getValue(TOKEN);
-    if (!connected && !popup.closed && Date.now() < deadline) return;
-    clearInterval(timer);
-    if (connected) onTokenSaved?.();
-    else showToast("Connection cancelled. Try again.", true);
-  }, 750);
 }

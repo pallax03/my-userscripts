@@ -14,7 +14,7 @@ it("requires a numeric client and a matching, unexpired attempt", () => {
   assert.equal(validAttempt(attempt,state,99),false);
 });
 
-it("migrates only legacy credentials and never mirrors a new token to the page", () => {
+it("migrates only legacy credentials and never mirrors a new token to the page", async () => {
   const gm = new Map([["anilist_token","legacy"],["al_resume_21","resume"]]);
   const page = new Map(gm);
   globalThis.GM_getValue = k => gm.get(k);
@@ -22,15 +22,36 @@ it("migrates only legacy credentials and never mirrors a new token to the page",
   globalThis.GM_deleteValue = k => gm.delete(k);
   globalThis.localStorage = {getItem:k => page.get(k),setItem:(k,v) => page.set(k,v),removeItem:k => page.delete(k)};
   try {
-    migrateAuth();
+    await migrateAuth();
     assert.equal(Storage.get("anilist_token"),null);
     assert.equal(Storage.get("al_resume_21"),"resume");
     gm.set("al_personal_client","123");
     Storage.set("anilist_token","personal");
     assert.equal(page.has("anilist_token"),false);
-    migrateAuth();
+    await migrateAuth();
     assert.equal(Storage.get("anilist_token"),"personal");
   } finally {
     for (const name of ["GM_getValue","GM_setValue","GM_deleteValue","localStorage"]) delete globalThis[name];
   }
+});
+
+it("loads an existing Safari token using only the async userscript API", async () => {
+  const {clearCredential, configuredClient, writeCredential} = await import("../src/shared/anilist/credentials.js");
+  const values = new Map([["anilist_token","retained"],["al_personal_client","123456"]]);
+  globalThis.GM = {
+    getValue: async (key, fallback) => values.get(key) ?? fallback,
+    setValue: async (key, value) => values.set(key, value),
+    deleteValue: async key => values.delete(key)
+  };
+  try {
+    await migrateAuth();
+    assert.equal(await configuredClient(),"123456");
+    assert.equal(Storage.get("anilist_token"),"retained");
+    await writeCredential("anilist_token","renewed");
+    assert.equal(Storage.get("anilist_token"),"renewed");
+    assert.equal(values.get("anilist_token"),"renewed");
+    await clearCredential("anilist_token");
+    assert.equal(Storage.get("anilist_token"),null);
+    assert.equal(await configuredClient(),"123456");
+  } finally { delete globalThis.GM; }
 });

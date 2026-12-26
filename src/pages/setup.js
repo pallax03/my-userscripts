@@ -30,19 +30,33 @@ function go(number) {
   $("h1").focus();
 }
 
-function begin() {
+async function begin() {
   if (!installed.size || !validClient(client) || sending) return;
   const attempt = {id:client, state:crypto.randomUUID(), time:Date.now(), scripts:[...installed.keys()]};
+  sending = true;
+  for (const key of attempt.scripts) installed.set(key,{...installed.get(key),status:"waiting"});
   signal("begin", attempt);
-  if (![...installed.values()].every(item => item.status === "pending")) {
+  const acknowledged = (key, status) => {
+    const item = installed.get(key);
+    return item?.status === status && (!item.state || item.state === attempt.state);
+  };
+  if (!await waitFor(() => attempt.scripts.every(key => acknowledged(key, "pending")))) {
+    sending = false;
     status.textContent = t("Allow script storage, then retry.", "Abilita la memoria degli script e riprova.");
     return;
   }
-  sending = true;
   sessionStorage.setItem("attempt", JSON.stringify(attempt));
   const url = new URL("https://anilist.co/api/v2/oauth/authorize");
   url.search = new URLSearchParams({client_id:client, response_type:"token", state:attempt.state});
   location.assign(url);
+}
+
+async function waitFor(condition) {
+  for (let i = 0; i < 50; i++) {
+    if (condition()) return true;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return false;
 }
 
 async function complete() {
@@ -58,19 +72,13 @@ async function complete() {
     });
     const account = (await res.json()).data?.Viewer;
     if (!account?.id) throw new Error();
-    const deliver = () => {
-      if (!attempt.scripts.every(key => installed.has(key))) return false;
-      signal("complete", {state, token});
-      return attempt.scripts.every(key => installed.get(key).status === "saved");
-    };
-    for (let i = 0; i < 50; i++) {
-      if (deliver()) {
-        viewer = account;
-        return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    throw new Error();
+    if (!await waitFor(() => attempt.scripts.every(key => installed.has(key)))) throw new Error();
+    signal("complete", {state, token});
+    if (!await waitFor(() => attempt.scripts.every(key => {
+      const item = installed.get(key);
+      return item.status === "saved" && (!item.state || item.state === state);
+    }))) throw new Error();
+    viewer = account;
   } catch {
     problem = true;
   } finally {
@@ -152,7 +160,7 @@ function draw() {
     next.textContent = t("I have a Client ID", "Ho il Client ID");
   } else if (step === 2) {
     heading.textContent = t("Connect AniList", "Collega AniList");
-    desc.textContent = t("Copy the number labelled Client ID from your app. Keep the Client Secret private. Your ID stays in Tampermonkey across updates.", "Copia il numero accanto a Client ID nella tua app. Tieni il Client Secret per te. Tampermonkey conserva l’ID anche dopo gli aggiornamenti.");
+    desc.textContent = t("Copy the number labelled Client ID from your app. Keep the Client Secret private. Your script manager keeps it across updates.", "Copia il numero accanto a Client ID nella tua app. Tieni il Client Secret per te. L’estensione conserva l’ID anche dopo gli aggiornamenti.");
     body.innerHTML = '<label>Client ID<input required inputmode="numeric" pattern="[1-9][0-9]{0,14}" autocomplete="off"></label>';
     const input = $("input");
     input.value = client;
@@ -166,7 +174,7 @@ function draw() {
   } else {
     heading.textContent = problem ? t("Connection incomplete", "Collegamento incompleto") : viewer ? t("Connected", "Collegamento riuscito") : t("Checking your account…", "Verifica dell’account…");
     desc.textContent = problem ? t("Start again in the same tab. Check the Client ID and Redirect URL and allow the scripts on this site.", "Riprova in questa scheda. Controlla Client ID e Redirect URL e abilita gli script su questo sito.") :
-      viewer ? t("Return to your original tab. Tampermonkey will check for updates automatically.", "Torna alla scheda di partenza. Tampermonkey controllerà automaticamente gli aggiornamenti.") : "";
+      viewer ? t("Return to your original tab. You can close this tab.", "Torna alla scheda di partenza. Puoi chiudere questa scheda.") : "";
     if (viewer) {
       const img = document.createElement("img");
       img.alt = "";
@@ -186,6 +194,7 @@ document.addEventListener("al:status", event => {
   const item = JSON.parse(event.detail);
   if (!Object.hasOwn(names, item.script)) return;
   installed.set(item.script,item);
+  if (item.status === "reset" && step === 0) draw();
   if (item.status !== "ready") return;
   if (!client && validClient(item.id)) client = item.id;
   if (!onCallback && step === 0) draw();
@@ -201,6 +210,7 @@ $("select").onchange = e => {
 };
 $("#reset").onclick = () => {
   if (confirm(t("Disconnect both scripts and remove the saved ID?", "Scollegare gli script e cancellare l’ID salvato?"))) {
+    for (const [key,item] of installed) installed.set(key,{...item,status:"resetting",id:"",connected:false});
     signal("reset");
     client = "";
     go(0);

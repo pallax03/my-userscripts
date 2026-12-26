@@ -1,7 +1,8 @@
 import { refreshDirectory } from "./providers/cross-site.js";
 import { directoryCache } from "../shared/provider-origins.js";
 import { getProvider } from "./providers/index.js";
-import "./styles.scss";
+import css from "./styles.scss?inline";
+import { applyStyles } from "../shared/styles.js";
 import { Storage } from "../shared/storage.js";
 import { showToast } from "../shared/toast.js";
 import { Logger } from "../shared/logger.js";
@@ -818,6 +819,7 @@ const isPlayerFrame = window.self !== window.top || window.location.hostname.inc
 if (setupPage("sync")) {
   // The setup page handles both userscripts.
 } else if (isPlayerFrame) {
+  applyStyles(document, css);
   initPlayer();
 } else {
   startProvider();
@@ -828,7 +830,8 @@ async function startProvider() {
   if (saturnHost && !directoryCache() && location.hostname !== "www.animesaturn.me") await refreshDirectory();
   provider = getProvider();
   if (!provider) return;
-  migrateAuth();
+  applyStyles(document, css);
+  await migrateAuth();
   currentUser = Storage.get("anilist_token") ? Buddy.getViewer() : null;
   App.init();
 }

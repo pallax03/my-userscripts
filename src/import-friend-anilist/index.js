@@ -1,4 +1,5 @@
-import "./styles.scss";
+import css from "./styles.scss?inline";
+import { applyStyles } from "../shared/styles.js";
 import { Storage } from "../shared/storage.js";
 import { showToast } from "../shared/toast.js";
 import { AniListAPI } from "../shared/anilist/api.js";
@@ -10,7 +11,7 @@ import { openFriendPreferencesModal } from "./components/preferences-modal.js";
 
 let currentUser = null;
 const userEntries = new Map();
-let hideAlreadyAdded = Storage.get("al_hide_friend_entries") || false;
+let hideAlreadyAdded;
 
 export const App = {
   getDefaultAction() {
@@ -391,6 +392,9 @@ export const App = {
 };
 
 if (!setupPage("friend")) {
-  migrateAuth();
-  App.init();
+  applyStyles(document, css);
+  migrateAuth().then(() => {
+    hideAlreadyAdded = Storage.get("al_hide_friend_entries") || false;
+    App.init();
+  });
 }
