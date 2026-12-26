@@ -3,13 +3,13 @@ import { Logger } from "../../shared/logger.js";
 import { showToast } from "../../shared/toast.js";
 import { slot } from "../slots.js";
 import { iconHtml, SkipForward, Plus, Pencil, ThumbsUp, ThumbsDown } from "../../shared/icons.js";
-import { resolveSkipSegment, resolveManualSkipTarget, hasPostCredits } from "../skip-logic.js";
+import { resolveSkipSegment, resolveManualSkipTarget } from "../skip-logic.js";
 import {
+  dismissAniSkipDock,
   voteSkipTime,
   getVoteStatus,
   openAniSkipDock,
-  handleAniSkipHotkey,
-  handleAniSkipArrow
+  handleAniSkipHotkey
 } from "./aniskip-contribute.js";
 
 const cache = new Map();
@@ -28,6 +28,14 @@ let currentProvider = null;
 
 let lastKnownCurrentTime = 0;
 let lastKnownDuration = 0;
+
+export function resetSkipPage() {
+  ++fetchToken;
+  activeMalId = activeEp = aniskipOp = aniskipEd = nativeIntro = nativeOutro = null;
+  activeOp = activeEd = episodeAutoSkipOverride = currentProvider = null;
+  lastKnownCurrentTime = lastKnownDuration = activeDuration = 0;
+  dismissAniSkipDock();
+}
 
 function syncActiveOp() {
   activeOp = resolveSkipSegment({ aniskipOp, nativeIntro });
@@ -102,6 +110,7 @@ export function openSkipContribute() {
 }
 
 export function renderAutoSkipButton(provider) {
+  if (!provider?.isWatchPage()) return;
   if (provider) currentProvider = provider;
 
   const container = slot("skip");
@@ -147,6 +156,7 @@ export function renderAutoSkipButton(provider) {
   container.dataset.rendered = "1";
 
   if (!hasAnySegment) {
+    slot("now").replaceChildren();
     if (!settings.communityAniSkip) {
       container.innerHTML = "";
       return;
@@ -169,23 +179,14 @@ export function renderAutoSkipButton(provider) {
 
   const primarySeg = activeOp || activeEd;
   const srcLabel = primarySeg.source === "native" ? "Native" : "AniSkip";
-  const nowLabel = inEdWindow
-    ? (hasPostCredits(activeEd, dur) ? "Post-Credits" : "Skip ED")
-    : "Skip";
-  const nowTitle = inEdWindow ? "Skip Ending (Key: S)" : "Skip Intro (Key: S)";
+  const nowLabel = inEdWindow ? "Skip ending" : "Skip intro";
   const voteKindLabel = voteSeg === activeEd ? "ED" : "OP";
 
   container.innerHTML = `
     <div class="al-dock-skip-cluster">
-      ${inSkipWindow ? `
-        <button type="button" class="al-dock-btn is-pending" id="al-skip-now-btn" title="${nowTitle}">
-          ${iconHtml(SkipForward, { width: 11, height: 11 })}
-          <span>${nowLabel}</span>
-        </button>
-      ` : ""}
       <button type="button" class="al-dock-chip al-is-toggle ${isActive ? "is-tracked" : "is-pending"}" id="al-skip-toggle-btn" title="${srcLabel}: ${isActive ? "Auto-skip ON (OP & ED)" : "Auto-skip OFF"}">
         ${iconHtml(SkipForward, { width: 11, height: 11 })}
-        <span>Skip</span>
+        <span>Auto-skip ${isActive ? "on" : "off"}</span>
       </button>
       ${settings.communityAniSkip && voteSeg?.skipId ? `
         <div class="al-skip-pill-votes" title="Vote ${voteKindLabel} skip timing">
@@ -205,11 +206,15 @@ export function renderAutoSkipButton(provider) {
     </div>
   `;
 
-  container.querySelector("#al-skip-now-btn")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    triggerSkip();
-  });
+  const now = slot("now");
+  now.replaceChildren();
+  if (inSkipWindow) {
+    const button = document.createElement("button");
+    button.id = "al-skip-now-btn";
+    button.textContent = nowLabel;
+    button.onclick = triggerSkip;
+    now.append(button);
+  }
 
   container.querySelector("#al-skip-toggle-btn")?.addEventListener("click", (e) => {
     e.preventDefault();
@@ -390,6 +395,7 @@ function triggerSkip() {
 
 export function initSkipIntroTop() {
   window.addEventListener("message", (e) => {
+    if (!currentProvider?.isWatchPage()) return;
     if (e.data?.type === "AU_FRAME_READY" || e.data?.type === "AL_PLAYER_READY") {
       const frameDur = e.data.duration ? Math.round(e.data.duration) : 0;
       if (frameDur > 0 && !aniskipOp && activeMalId && activeEp) {
@@ -451,15 +457,14 @@ export function initSkipIntroTop() {
     } else if (e.data?.type === "AU_ANISKIP_HOTKEY") {
       const action = e.data.action || (e.data.key === "]" || e.data.key === "o" ? "end" : "start");
       handleHotkeyAction(action, e.data.currentTime);
-    } else if (e.data?.type === "AU_ANISKIP_ARROW") {
-      handleAniSkipArrow(e.data.key);
+
     }
   });
 
   window.addEventListener(
     "keydown",
     (e) => {
-      const tag = document.activeElement?.tagName?.toLowerCase();
+      const tag = e.composedPath()[0]?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
 
       if (e.key === "s" || e.key === "S") {

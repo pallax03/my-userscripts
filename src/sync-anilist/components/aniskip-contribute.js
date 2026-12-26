@@ -1,3 +1,4 @@
+import { slot } from "../slots.js";
 import { Storage } from "../../shared/storage.js";
 import { Logger } from "../../shared/logger.js";
 import { showToast } from "../../shared/toast.js";
@@ -203,7 +204,7 @@ let lastPlaybackTime = 0;
 let lastPlaybackDuration = 0;
 
 export function isAniSkipDockOpen() {
-  return !!dockContainer && (document.body.contains(dockContainer) || document.fullscreenElement?.contains(dockContainer));
+  return Boolean(dockContainer?.isConnected);
 }
 
 export function broadcastDockState(isOpen) {
@@ -502,7 +503,7 @@ export function handleAniSkipHotkey(action, currentTime = 0, duration = 0, conte
 function renderAniSkipDock() {
   if (!dockState) return;
 
-  const mountPoint = document.fullscreenElement || document.body;
+  const mountPoint = document.fullscreenElement || slot("calibration");
 
   if (!dockContainer) {
     dockContainer = document.createElement("div");
@@ -542,7 +543,7 @@ function renderAniSkipDock() {
             ${PRESET_PROVIDERS.map((p) => `<option value="${p}" ${providerName === p ? "selected" : ""}>${p}</option>`).join("")}
             <option value="custom" ${!isPreset ? "selected" : ""}>Custom...</option>
           </select>
-          <input type="text" class="al-dock-provider-custom ${!isPreset ? "" : "is-hidden"}" value="${!isPreset ? providerName : ""}" placeholder="Provider" spellcheck="false" />
+          <input type="text" class="al-dock-provider-custom ${!isPreset ? "" : "is-hidden"}" placeholder="Provider" spellcheck="false" />
         </div>
 
         <!-- Live Duration & Status Toggle Button (Auto vs Custom) -->
@@ -621,6 +622,7 @@ function renderAniSkipDock() {
 
   const providerSelect = dockContainer.querySelector(".al-dock-provider-select");
   const providerCustom = dockContainer.querySelector(".al-dock-provider-custom");
+  providerCustom.value = isPreset ? "" : providerName;
 
   providerSelect?.addEventListener("change", (e) => {
     const val = e.target.value;
@@ -742,7 +744,7 @@ async function submitCurrentDock() {
 window.addEventListener("keydown", (e) => {
   if (!isAniSkipDockOpen()) return;
 
-  const tag = document.activeElement?.tagName?.toLowerCase();
+  const tag = e.composedPath()[0]?.tagName?.toLowerCase();
   const isInput = tag === "input" || tag === "textarea" || tag === "select";
   if (isInput) return;
 

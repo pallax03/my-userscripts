@@ -6,9 +6,6 @@ let retryAt = 0;
 
 export const AniListAPI = {
   url: "https://graphql.anilist.co",
-  clientId: "43750",
-  oauthUrl: "https://anilist.co/api/v2/oauth/authorize?client_id=43750&response_type=token",
-
   statuses: {
     CURRENT: "Watching",
     COMPLETED: "Completed",
@@ -72,28 +69,28 @@ export const AniListAPI = {
 
   getMedia: (search) =>
     AniListAPI.call(
-      `query($s:String){Media(search:$s,type:ANIME){id idMal episodes format status title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}`,
+      `query($s:String){Media(search:$s,type:ANIME){id idMal episodes format status nextAiringEpisode{episode timeUntilAiring} title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}`,
       { s: search },
       { silent: true }
     ),
 
   searchMedia: (search) =>
     AniListAPI.call(
-      `query($s:String){Page(page:1,perPage:5){media(search:$s,type:ANIME,sort:SEARCH_MATCH){id idMal episodes format status title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}}`,
+      `query($s:String){Page(page:1,perPage:5){media(search:$s,type:ANIME,sort:SEARCH_MATCH){id idMal episodes format status nextAiringEpisode{episode timeUntilAiring} title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}}`,
       { s: search },
       { silent: true }
     ),
 
   getMediaById: (id) =>
     AniListAPI.call(
-      `query($id:Int){Media(id:$id,type:ANIME){id idMal episodes format status title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}`,
+      `query($id:Int){Media(id:$id,type:ANIME){id idMal episodes format status nextAiringEpisode{episode timeUntilAiring} title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}`,
       { id: Number(id) },
       { silent: true }
     ),
 
   getMediaByMalId: (idMal) =>
     AniListAPI.call(
-      `query($id:Int){Media(idMal:$id,type:ANIME){id idMal episodes format status title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}`,
+      `query($id:Int){Media(idMal:$id,type:ANIME){id idMal episodes format status nextAiringEpisode{episode timeUntilAiring} title{romaji english userPreferred}mediaListEntry{id status score progress notes repeat startedAt{year month day}completedAt{year month day}}}}`,
       { id: Number(idMal) },
       { silent: true }
     ),

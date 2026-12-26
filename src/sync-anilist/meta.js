@@ -1,14 +1,19 @@
-export default (manifest = {}) => ({
+import { SITE } from "../shared/anilist/config.js";
+
+export default (version) => ({
   name: "sync-anilist",
   entry: "src/sync-anilist/index.js",
   outFile: "sync-anilist.user.js",
   meta: {
     name: "AniList Streaming Sync",
     namespace: "https://github.com/pallax03/my-userscripts",
-    version: manifest["src/sync-anilist"] || "0.0.0",
+    version,
     description: "Automatically sync watched AnimeUnity and AnimeSaturn episodes to AniList and skip opening sequences with AniSkip",
     author: "Alex Mazzoni",
     match: [
+      SITE + "*",
+      "https://animeunity.cv/*",
+      "https://www.animemars.org/*",
       "*://*.animeunity.to/*",
       "*://animeunity.to/*",
       "*://*.animeunity.so/*",
@@ -57,8 +62,7 @@ export default (manifest = {}) => ({
       "*://vixcloud2.to/*",
       "*://*.vixcloud2.net/*",
       "*://vixcloud2.net/*",
-      "*://anilist.co/api/v2/oauth/*",
-      "*://*.anilist.co/api/v2/oauth/*"
+
     ],
     include: [
       "*://*.animeunity.*/*",
@@ -77,8 +81,8 @@ export default (manifest = {}) => ({
       "/^https?:\\/\\/(?:[a-z0-9-]+\\.)?vixcloud[0-9]?\\.[a-z]{2,}\\/.*$/",
       "/^https?:\\/\\/[^/]+\\/embed\\/\\d+\\?.*token=/"
     ],
-    updateURL: "https://raw.githubusercontent.com/pallax03/my-userscripts/master/dist/sync-anilist.user.js",
-    downloadURL: "https://raw.githubusercontent.com/pallax03/my-userscripts/master/dist/sync-anilist.user.js",
+    updateURL: "https://pallax03.github.io/my-userscripts/dist/sync-anilist.meta.js",
+    downloadURL: "https://pallax03.github.io/my-userscripts/dist/sync-anilist.user.js",
     grant: [
       "GM_getValue",
       "GM_setValue",
@@ -99,8 +103,7 @@ export default (manifest = {}) => ({
       "animeunity.cc",
       "animeunity.fun",
       "animeunity.cx",
-      "animeunity.*",
-      "animesaturn.*"
+      "animeunity.cv", "animesaturn.me", "animesaturn.cx", "animesaturn.cc", "animesaturn.com", "animemars.org"
     ],
     "run-at": "document-idle"
   }

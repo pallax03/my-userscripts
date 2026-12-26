@@ -1,315 +1,124 @@
-import {
-  iconHtml,
-  Plus,
-  Minus,
-  Loader2,
-  KeyRound,
-  Check,
-  Zap,
-  User,
-  LogOut,
-  Bookmark
-} from "../../shared/icons.js";
-import { Buddy } from "../buddy.js";
-import { Resume } from "../resume.js";
-import { initBuddyPicker } from "./buddy-picker.js";
 import { deriveDockState } from "../dock-model.js";
-import { slot } from "../slots.js";
+import { watchDecision } from "../domain/tracking.js";
+import { Resume } from "../resume.js";
+import { Buddy } from "../buddy.js";
+import { initBuddyPicker } from "./buddy-picker.js";
+import { bindPanel, slot } from "../slots.js";
+import { AniListAPI } from "../../shared/anilist/api.js";
+import { ANILIST_ICON_SVG, iconHtml, MoreHorizontal, X } from "../../shared/icons.js";
 
-/**
- * Renders the compact Teal Floating Island dock
- * Visible on Anime Detail and Watch pages in bottom-right.
- */
-export function renderActions(
-  media,
-  hasToken,
-  actions,
-  {
-    isLoading = false,
-    viewer = null,
-    defaultBuddy = "",
-    buddyData = null,
-    myResume = null,
-    activeEp = 0,
-    trackedProgress = -1,
-    isWatch = false,
-    resumeTarget = 0
-  } = {}
-) {
-  const targetAnchor = slot("actions");
-
-  let bar = document.getElementById("al-control-bar");
+export function renderActions(media, hasToken, actions, context) {
+  const mount = slot("actions");
+  if (!hasToken || !media || context.isLoading) {
+    mount.replaceChildren();
+    if (!hasToken) {
+      const login = document.createElement("button");
+      login.textContent = "Connect AniList";
+      login.onclick = actions.onConnect;
+      mount.append(login);
+    } else mount.textContent = context.isLoading ? "Syncing…" : "Anime unavailable";
+    return;
+  }
+  const {activeEp, isWatch, buddyData, myResume, resumeTarget, viewer, defaultBuddy} = context;
+  const state = deriveDockState({media, activeEp, isWatch, buddyData, myResume});
+  const {entry,progress,total} = state;
+  const watch = watchDecision(entry,media,myResume);
+  let bar = mount.querySelector("#al-control-bar");
   if (!bar) {
-    bar = document.createElement("div");
-    bar.id = "al-control-bar";
-    bar.className = "al-compact-pill";
+    mount.innerHTML = `<div id="al-control-bar"><div class="summary"><span class="service"><span class="provider-logo"></span><strong></strong></span><span class="service"><span class="list-logo" aria-hidden="true">${ANILIST_ICON_SVG}</span><span class="al-dock-al-value"></span></span></div>
+      <div class="commands"><span id="al-dock-resume-loading"></span><span class="success"></span>
+      <button id="al-add">Add to list</button><button class="primary" id="al-ep-save"></button>
+      <button class="collapse" aria-label="Minimize dock">−</button><button id="al-anime-trigger" aria-label="Anime actions">${iconHtml(MoreHorizontal)}</button></div>
+      <section id="al-anime-menu" class="panel" aria-label="Anime actions">
+      <header><a class="al-dock-title" target="_blank" rel="noopener"></a><button aria-label="Close anime actions">${iconHtml(X)}</button></header>
+      <section data-entry><label>Status <select id="al-bar-status"></select></label></section>
+      <section data-entry><h3>Correct progress</h3><form class="row"><button id="al-ep-dec" type="button" aria-label="Subtract one episode">−1</button>
+      <input type="number" step="1" min="0" required aria-label="Episode progress"><button id="al-ep-inc" type="button" aria-label="Add one episode">+1</button><button>Save</button></form></section>
+      <section data-entry><h3>Buddy Sync</h3><div id="al-picker"></div><button id="al-sync"></button></section>
+      <section class="extras"></section><section class="account"></section><section data-entry class="row"><button id="al-rewatch">Start rewatch</button><button class="danger" id="al-remove">Remove from list</button></section>
+      </section></div>`;
+    bar = mount.firstElementChild;
+    const close = bindPanel(bar.querySelector("#al-anime-trigger"),bar.querySelector(".panel"));
+    bar.querySelector("header button").onclick = close;
+    for (const [value,label] of Object.entries(AniListAPI.statuses)) {
+      bar.querySelector("select").add(new window.Option(label,value));
+    }
   }
-
-  if (bar.parentElement !== targetAnchor) {
-    targetAnchor.appendChild(bar);
+  const get = selector => bar.querySelector(selector);
+  for (const name of ["switch","skip"]) {
+    const el = slot(name);
+    if (el.parentNode !== get(".extras")) get(".extras").append(el);
+    el.hidden = name === "skip" && !isWatch;
   }
-
-  // Memoization: avoid destroying DOM and listeners if key state hasn't changed
-  const entry = media?.mediaListEntry;
-  const progress = entry?.progress || 0;
-  const currentBuddy = Buddy.extract(entry?.notes);
-  const renderKey = [
-    hasToken,
-    isLoading,
-    isWatch,
-    media?.id,
-    entry?.id,
-    entry?.status,
-    entry?.score,
-    progress,
-    activeEp,
-    trackedProgress,
-    currentBuddy,
-    buddyData?.progress,
-    buddyData?.isCompleted,
-    buddyData?.resume?.ep,
-    buddyData?.resume?.time,
-    myResume?.ep,
-    myResume?.time,
-    resumeTarget || 0,
-    viewer?.name
-  ].join("::");
-
-  if (bar.__lastRenderKey === renderKey && bar.children.length > 0) {
-    return;
+  if (slot("nav").parentNode !== get(".account")) get(".account").append(slot("nav"));
+  get("header a").textContent = media.title?.english || media.title?.romaji || "AniList";
+  get("header a").href = "https://anilist.co/anime/" + media.id;
+  const providerName = context.provider.name;
+  const logo = get(".provider-logo");
+  if (!logo.childNodes.length) {
+    logo.dataset.service = providerName;
+    logo.textContent = providerName === "AnimeUnity" ? "AU" : "AS";
+    const icon = document.querySelector('link[rel~="icon"]');
+    if (icon && icon.href && icon.href.startsWith(location.origin + "/")) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.onload = () => logo.replaceChildren(img);
+      img.src = icon.href;
+    }
   }
-  bar.__lastRenderKey = renderKey;
-
-  // 1. Not Logged In State (matches Home guest pill)
-  if (!hasToken) {
-    bar.innerHTML = `
-      <button type="button" class="al-pill-btn primary" id="al-bar-login">
-        ${iconHtml(KeyRound, { width: 14, height: 14 })}
-        <span>Login AniList</span>
-      </button>
-    `;
-    bar.querySelector("#al-bar-login")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      actions.onConnect?.();
-    });
-    return;
-  }
-
-  // 2. Loading State
-  if (isLoading) {
-    bar.innerHTML = `
-      <div class="al-pill-item al-dock-dot is-pulsing" title="Syncing..."></div>
-      <span class="al-pill-loading-text">${resumeTarget > 0 ? `Restoring ${Resume.formatTime(resumeTarget)}...` : "Syncing..."}</span>
-    `;
-    return;
-  }
-
-  // 3. Anime Not Found State
-  if (!media) {
-    bar.innerHTML = `
-      <div class="al-pill-item al-dock-dot is-error" title="Not found on AniList"></div>
-      <span class="al-pill-label text-muted">Not on AniList</span>
-      <div class="al-dock-switch-box" id="al-dock-switch-slot"></div>
-    `;
-    return;
-  }
-
-  const title = media.title?.english || media.title?.romaji || media.title?.userPreferred || `Anime #${media.id}`;
-  const {
-    total,
-    isRewatching,
-    isWatchEp,
-    isCurrentTracked,
-    isAhead,
-    isPast,
-    isBuddyCompleted,
-    canSyncBuddy,
-    buddySyncKind,
-    buddyResumeToApply,
-    canDecrement,
-    canIncrement
-  } = deriveDockState({ media, activeEp, isWatch, buddyData, myResume });
-  const buddyAvatar = Buddy.getAvatar(currentBuddy) || buddyData?.avatar || "https://anilist.co/img/icons/icon.svg";
-
-  const statusMap = {
-    CURRENT: "Watching",
-    COMPLETED: "Completed",
-    PLANNING: "Planning",
-    PAUSED: "Paused",
-    REPEATING: "Rewatching",
-    DROPPED: "Dropped"
+  const label = get(".summary strong");
+  label.innerHTML = '<span class="desktop-name"></span><span></span>';
+  label.firstChild.textContent = providerName + " ";
+  label.lastChild.textContent = isWatch ? String(activeEp || "?") : get("header a").textContent;
+  label.setAttribute("aria-label", providerName + " " + label.lastChild.textContent);
+  const progressLabel = get(".al-dock-al-value");
+  progressLabel.innerHTML = '<span class="desktop-name">AniList </span>' + progress + "/" + (total || "?");
+  progressLabel.setAttribute("aria-label", "AniList " + progress + "/" + (total || "?"));
+  get(".collapse").onclick = () => {
+    const minimized = bar.classList.toggle("minimized");
+    get(".collapse").setAttribute("aria-label", minimized ? "Expand dock" : "Minimize dock");
+    get(".collapse").textContent = minimized ? "+" : "−";
   };
-
-  // Determine expressive episode action button (Watch page)
-  let actionBtnHtml = "";
-  if (!entry) {
-    actionBtnHtml = `
-      <button type="button" class="al-dock-btn is-add" id="al-ep-save" title="Add to AniList">
-        ${iconHtml(Plus, { width: 12, height: 12 })}
-        <span>Add</span>
-      </button>
-    `;
-  } else if (isAhead || progress === 0) {
-    actionBtnHtml = `
-      <button type="button" class="al-dock-btn is-pending" id="al-ep-save" title="Mark Ep. ${activeEp} watched">
-        ${iconHtml(Zap, { width: 12, height: 12 })}
-        <span>Mark Ep. ${activeEp}</span>
-      </button>
-    `;
-  } else if (isCurrentTracked) {
-    actionBtnHtml = `
-      <button type="button" class="al-dock-btn is-tracked" id="al-ep-save" title="Synced on AniList (Ep. ${progress})">
-        ${iconHtml(Check, { width: 12, height: 12 })}
-        <span>Ep. ${activeEp}</span>
-      </button>
-    `;
-  } else if (isPast) {
-    actionBtnHtml = `
-      <button type="button" class="al-dock-btn is-tracked" id="al-ep-save" title="Already watched (AniList at Ep. ${progress})">
-        ${iconHtml(Check, { width: 12, height: 12 })}
-        <span>Ep. ${activeEp}</span>
-      </button>
-    `;
+  get("#al-add").hidden = !!entry || isWatch;
+  get("#al-add").onclick = actions.onAdd;
+  const mark = isWatch && state.isAhead;
+  const status = get(".success");
+  status.textContent = isWatch && !mark ? (state.isPast ? "Already watched" : "Watched") : "";
+  status.hidden = !status.textContent;
+  const primary = get("#al-ep-save");
+  primary.hidden = !mark && !watch.episode;
+  primary.textContent = mark ? `Mark ${activeEp} watched` : `Watch ${watch.episode}`;
+  primary.onclick = mark ? () => actions.onSave(activeEp) : () => actions.onWatch(watch.episode);
+  get("#al-dock-resume-loading").hidden = !resumeTarget;
+  get("#al-dock-resume-loading").textContent = resumeTarget ? Resume.formatTime(resumeTarget) : "";
+  bar.querySelectorAll("[data-entry]").forEach(el => {el.hidden = !entry;});
+  if (!entry) return;
+  get("select").value = entry.status;
+  get('option[value="REPEATING"]').disabled = true;
+  get("select").onchange = e => {actions.onStatusChange(e.target.value); e.target.value = entry.status;};
+  const input = get("input");
+  if (input.dataset.saved !== String(progress)) {
+    input.value = progress;
+    input.dataset.saved = progress;
   }
-
-  bar.innerHTML = `
-    <!-- Left: Anime Title (AniList blue link) & Status -->
-    <div class="al-dock-group al-dock-status-group">
-      <a class="al-dock-title" href="https://anilist.co/anime/${media.id}" target="_blank" rel="noopener noreferrer" title="${title} (AniList)">
-        ${title}
-      </a>
-      ${entry ? `
-        <div class="al-dock-select-box">
-          ${iconHtml(Bookmark, { width: 11, height: 11, class: "al-dock-icon-muted" })}
-          <select class="al-dock-select" id="al-bar-status" title="AniList Status">
-            ${Object.entries(statusMap).map(([k, label]) => `
-              <option value="${k}" ${entry.status === k ? "selected" : ""}>${label}</option>
-            `).join("")}
-          </select>
-        </div>
-      ` : ""}
-    </div>
-
-    <!-- Center: AniList Progress Stepper + Watch Action -->
-    <div class="al-dock-group al-dock-ep-group">
-      ${entry ? `
-        <div class="al-dock-al-stepper" title="AniList tracked progress: Ep. ${progress} / ${total || "?"}">
-          <button type="button" class="al-dock-step-btn" id="al-ep-dec" title="AniList -1 (Ep. ${Math.max(0, progress - 1)})" ${canDecrement ? "" : "disabled"}>${iconHtml(Minus, { width: 11, height: 11 })}</button>
-          <span class="al-dock-al-value">${isRewatching ? "Rewatch" : "AL"} ${progress}/${total || "?"}</span>
-          <button type="button" class="al-dock-step-btn" id="al-ep-inc" title="AniList +1 (Ep. ${progress + 1})" ${canIncrement ? "" : "disabled"}>${iconHtml(Plus, { width: 11, height: 11 })}</button>
-        </div>
-        ${isWatchEp ? `
-          ${resumeTarget > 0 ? `
-            <div class="al-dock-resume-chip" id="al-dock-resume-loading" title="Restoring position">
-              ${iconHtml(Loader2, { width: 11, height: 11, class: "al-spin" })}
-              <span>${Resume.formatTime(resumeTarget)}</span>
-            </div>
-          ` : ""}
-          ${actionBtnHtml}
-        ` : ""}
-      ` : `
-        ${isWatchEp ? `<div class="al-dock-ep-badge" title="Episode ${activeEp} of ${total || "?"}">Ep. ${activeEp}/${total || "?"}</div>` : ""}
-        <button type="button" class="al-dock-btn is-add" id="al-ep-save" title="Add to AniList">
-          ${iconHtml(Plus, { width: 12, height: 12 })}
-          <span>Add</span>
-        </button>
-      `}
-    </div>
-
-    <!-- Right: Buddy + User PFP (Only 1 Dropdown) -->
-    <div class="al-dock-group al-dock-user-group">
-      ${entry ? `
-        <div class="al-dock-buddy-cluster" id="al-dock-buddy-box">
-          ${currentBuddy && buddyData && canSyncBuddy ? `
-            <button type="button" class="al-dock-buddy-btn is-ahead" id="al-bar-buddy-sync" title="${buddySyncKind === "completed" ? `Sync Completed with ${buddyData.name}` : buddySyncKind === "resume" && buddyResumeToApply ? `Sync resume with ${buddyData.name}: Ep. ${buddyResumeToApply.ep} at ${Resume.formatTime(buddyResumeToApply.time)}` : `Sync to ${buddyData.name}: Ep. ${buddyData.progress}${buddyResumeToApply ? ` (${Resume.formatTime(buddyResumeToApply.time)})` : ""}`}">
-              <img src="${buddyAvatar}" class="al-dock-buddy-avatar" alt="${currentBuddy}" />
-              <span>${buddySyncKind === "completed" ? "Done" : buddySyncKind === "resume" && buddyResumeToApply ? Resume.formatTime(buddyResumeToApply.time) : `Ep. ${buddyData.progress}`}</span>
-            </button>
-          ` : `
-            <div class="al-dock-buddy-picker-trigger" id="al-bar-buddy-picker-mount"></div>
-          `}
-        </div>
-      ` : ""}
-
-      <!-- User Menu (Strictly Account Only) -->
-      <div class="al-dock-user-wrap">
-        <button type="button" class="al-dock-avatar-btn" id="al-dock-avatar-btn" title="${viewer?.name || "AniList Account"}">
-          <img src="${viewer?.avatar?.medium || "https://anilist.co/img/icons/icon.svg"}" class="al-dock-avatar" />
-        </button>
-        <div class="al-dock-menu" id="al-dock-menu">
-          <div class="al-dock-menu-header">
-            <img src="${viewer?.avatar?.medium || "https://anilist.co/img/icons/icon.svg"}" class="al-dock-menu-avatar" />
-            <div class="al-dock-menu-user">
-              <span class="al-dock-menu-name">${viewer?.name || "Connected"}</span>
-              <span class="al-dock-menu-sub">AniList Account</span>
-            </div>
-          </div>
-          <div class="al-dock-menu-body">
-            <a class="al-dock-menu-item" href="https://anilist.co/user/${viewer?.name || ""}" target="_blank" rel="noopener noreferrer">
-              ${iconHtml(User, { width: 13, height: 13 })}
-              <span>Profile</span>
-            </a>
-            <button type="button" class="al-dock-menu-item danger" id="al-dock-menu-logout">
-              ${iconHtml(LogOut, { width: 13, height: 13 })}
-              <span>Logout</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-
-  // Bind Actions
-  bar.querySelector("#al-bar-status")?.addEventListener("change", (e) => actions.onStatusChange(e.target.value));
-  bar.querySelector("#al-ep-save")?.addEventListener("click", () => {
-    if (!entry) {
-      actions.onAdd?.();
-    } else {
-      actions.onSave?.(activeEp || 1);
-    }
-  });
-  bar.querySelector("#al-ep-dec")?.addEventListener("click", () => {
-    actions.onStepProgress?.(Math.max(0, progress - 1));
-  });
-  bar.querySelector("#al-ep-inc")?.addEventListener("click", () => {
-    actions.onStepProgress?.(progress + 1);
-  });
-  bar.querySelector("#al-bar-buddy-sync")?.addEventListener("click", () => {
-    if (typeof actions.onBuddySync === "function" && buddyData) {
-      actions.onBuddySync({
-        ep: buddyData.progress,
-        isCompleted: isBuddyCompleted,
-        buddyResume: buddyResumeToApply,
-        syncKind: buddySyncKind
-      });
-    }
-  });
-
-  // User Avatar Dropdown Handling
-  const avatarBtn = bar.querySelector("#al-dock-avatar-btn");
-  const menu = bar.querySelector("#al-dock-menu");
-  avatarBtn?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    menu?.classList.toggle("show");
-  });
-
-
-  bar.querySelector("#al-dock-menu-logout")?.addEventListener("click", () => {
-    menu?.classList.remove("show");
-    actions.onLogout?.();
-  });
-
-  // Buddy picker initialization
-  const buddyPickerMount = bar.querySelector("#al-bar-buddy-picker-mount");
-  if (buddyPickerMount && entry) {
-    initBuddyPicker(buddyPickerMount, {
-      selectedBuddy: currentBuddy,
-      defaultBuddy,
-      viewer,
-      emptyLabel: "Buddy",
-      placeholder: "Search friend...",
-      onSelect: actions.onBuddyChange,
-      onClear: () => actions.onBuddyChange("")
-    });
+  if (total) input.max = total;
+  else input.removeAttribute("max");
+  get("form").onsubmit = e => {e.preventDefault(); actions.onStepProgress(input.valueAsNumber);};
+  get("#al-ep-dec").disabled = !state.canDecrement;
+  get("#al-ep-dec").onclick = () => actions.onStepProgress(progress - 1);
+  get("#al-ep-inc").disabled = !state.canIncrement;
+  get("#al-ep-inc").onclick = () => actions.onStepProgress(progress + 1);
+  get("#al-rewatch").hidden = entry.status !== "COMPLETED";
+  get("#al-rewatch").onclick = actions.onRewatch;
+  get("#al-remove").onclick = actions.onDelete;
+  const buddy = Buddy.extract(entry.notes) || "";
+  const picker = get("#al-picker");
+  const pickerKey = [media.id,buddy,viewer?.id].join("/");
+  if (picker.dataset.key !== pickerKey) {
+    picker.dataset.key = pickerKey;
+    initBuddyPicker(picker,{selectedBuddy:buddy,viewer,defaultBuddy,emptyLabel:"Choose buddy",onSelect:actions.onBuddyChange,onClear:()=>actions.onBuddyChange("")});
   }
+  get("#al-sync").hidden = !state.canSyncBuddy;
+  get("#al-sync").textContent = state.buddySyncKind === "resume" ? "Sync resume" : `Sync to episode ${buddyData?.progress || 0}`;
+  get("#al-sync").onclick = () => actions.onBuddySync({ep:buddyData.progress,isCompleted:state.isBuddyCompleted,buddyResume:state.buddyResumeToApply,syncKind:state.buddySyncKind});
 }

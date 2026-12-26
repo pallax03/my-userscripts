@@ -1,10 +1,10 @@
 // Hermetic offline E2E suite: mocks AnimeUnity Inertia pages, Vixcloud iframe, AniList GraphQL, and AniSkip.
 // Usage: node scripts/e2e-hermetic.mjs
-import { chromium, devices } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const code = fs.readFileSync("dist/sync-anilist.user.js", "utf8");
+const code = fs.readFileSync("_site/dist/sync-anilist.user.js", "utf8");
 
 const CHROME_CANDIDATES = [
   process.env.PW_CHROME_PATH,
@@ -15,13 +15,14 @@ const CHROME_CANDIDATES = [
 ].filter(Boolean);
 
 const executablePath = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
-if (!executablePath) {
+if (process.env.PW_ENGINE !== "webkit" && !executablePath) {
   console.error("No Chrome/Chromium executable found. Set PW_CHROME_PATH.");
   process.exit(1);
 }
 
 const shim = `
   const __store = {
+    al_personal_client: "123456",
     anilist_token: "hermetic-test-token",
     al_pref_language: "sub"
   };
@@ -30,7 +31,7 @@ const shim = `
   window.GM_deleteValue = (k) => { delete __store[k]; };
   window.GM_xmlhttpRequest = ({ method = "GET", url, headers, data, onload, onerror }) =>
     fetch(url, { method, headers, body: data })
-      .then(async (r) => onload({ status: r.status, responseText: await r.text() }))
+      .then(async (r) => onload({ status: r.status, finalUrl:r.url, responseText: await r.text() }))
       .catch(onerror);
   window.unsafeWindow = window;
 `;
@@ -74,6 +75,15 @@ async function setupRoutes(ctx, state) {
   await ctx.route("**/*", async (route) => {
     const url = route.request().url();
 
+    if (url === "https://www.animesaturn.me/") {
+      return route.fulfill({contentType:"text/html", body:'<ol><li><a href="https://www.animemars.org/">Animemars.org</a></li></ol><a href="https://animesaturn.fake">Other</a>'});
+    }
+    if (url.startsWith("https://www.animemars.org/api/search")) {
+      return route.fulfill({json:{results:[{title:"One Piece", anilist_id:21, url:"/anime/one-piece"}]}});
+    }
+    if (url.startsWith("https://www.animemars.org/anime/one-piece")) {
+      return route.fulfill({contentType:"text/html",body:'<main><h1>One Piece</h1><a href="https://anilist.co/anime/21">AniList</a></main>'});
+    }
     if (url.startsWith("https://graphql.anilist.co")) {
       const body = JSON.parse(route.request().postData() || "{}");
       const q = body.query || "";
@@ -88,6 +98,9 @@ async function setupRoutes(ctx, state) {
 
       if (q.includes("SaveMediaListEntry")) {
         state.mutations.push(vars);
+        if (state.delay) await new Promise(resolve=>setTimeout(resolve,state.delay));
+        if (state.fail) return route.fulfill({json:{errors:[{message:"Save failed"}]}});
+        state.untracked = false;
         if (typeof vars.progress === "number") state.progress = vars.progress;
         if (vars.status) state.status = vars.status;
         if (typeof vars.notes === "string") state.notes = vars.notes;
@@ -153,7 +166,7 @@ async function setupRoutes(ctx, state) {
                       siteUrl: "https://anilist.co/anime/21",
                       coverImage: { large: "", medium: "" },
                       title: { romaji: "One Piece", english: "One Piece" },
-                      nextAiringEpisode: null
+                      nextAiringEpisode: state.nextAir || {episode:10,timeUntilAiring:86400}
                     }
                   }]
                 }]
@@ -161,6 +174,10 @@ async function setupRoutes(ctx, state) {
             }
           })
         });
+      }
+
+      if (q.includes("MediaList(userName:")) {
+        return route.fulfill({json:{data:{MediaList:{status:"CURRENT",progress:state.buddyProgress,notes:state.buddyNotes || "",user:{name:"brother"}}}}});
       }
 
       if (q.includes("User(")) {
@@ -217,7 +234,7 @@ async function setupRoutes(ctx, state) {
       return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ found: false, results: [] }) });
     }
 
-    if (url.startsWith("https://animeunity.cx/api/search")) {
+    if (url.startsWith("https://animeunity.cv/api/search")) {
       return route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({
@@ -226,11 +243,11 @@ async function setupRoutes(ctx, state) {
       });
     }
 
-    if (url.startsWith("https://animeunity.cx/api/anime/12/episodes")) {
+    if (url.startsWith("https://animeunity.cv/api/anime/12/episodes")) {
       return route.fulfill({ contentType: "application/json", body: JSON.stringify(EPISODES_DATA) });
     }
 
-    if (url.startsWith("https://animeunity.cx/anime/12-one-piece/50570")) {
+    if (url.startsWith("https://animeunity.cv/anime/12-one-piece/50570")) {
       return route.fulfill({
         contentType: "text/html",
         body: inertiaHtml({
@@ -239,7 +256,7 @@ async function setupRoutes(ctx, state) {
       });
     }
 
-    if (url.startsWith("https://animeunity.cx/anime/12-one-piece/50574")) {
+    if (url.startsWith("https://animeunity.cv/anime/12-one-piece/50574")) {
       return route.fulfill({
         contentType: "text/html",
         body: inertiaHtml({
@@ -248,7 +265,7 @@ async function setupRoutes(ctx, state) {
       });
     }
 
-    if (url.startsWith("https://animeunity.cx/anime/12-one-piece/50571")) {
+    if (url.startsWith("https://animeunity.cv/anime/12-one-piece/50571")) {
       return route.fulfill({
         contentType: "text/html",
         body: inertiaHtml({
@@ -257,7 +274,7 @@ async function setupRoutes(ctx, state) {
       });
     }
 
-    if (url.startsWith("https://animeunity.cx/anime/12-one-piece")) {
+    if (url.startsWith("https://animeunity.cv/anime/12-one-piece")) {
       return route.fulfill({
         contentType: "text/html",
         body: inertiaHtml({
@@ -266,7 +283,7 @@ async function setupRoutes(ctx, state) {
       });
     }
 
-    if (url.startsWith("https://animeunity.cx")) {
+    if (url.startsWith("https://animeunity.cv")) {
       return route.fulfill({ contentType: "text/html", body: inertiaHtml({ props: {} }) });
     }
 
@@ -275,7 +292,8 @@ async function setupRoutes(ctx, state) {
   });
 }
 
-const browser = await chromium.launch({ executablePath });
+const engine = process.env.PW_ENGINE || "chrome";
+const browser = engine === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath });
 
 try {
   const state = { progress: 5, status: "CURRENT", notes: "[sync:brother]", buddyProgress: 7, mutations: [] };
@@ -290,43 +308,50 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
 
   // Home
-  await page.goto("https://animeunity.cx/", { waitUntil: "domcontentloaded" });
+  await page.goto("https://animeunity.cv/", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#al-home-continue-watching", { timeout: 10000 });
   await page.waitForSelector("#al-home-user-pill", { timeout: 10000 });
   const homeDock = await page.locator("#al-dock").boundingBox();
   assert.ok(homeDock && homeDock.x >= 0 && homeDock.x + homeDock.width <= 1280, "Home dock within desktop viewport");
 
+  await page.getByRole("button",{name:"View all"}).click();
+  await page.locator("dialog").getByRole("button",{name:"Watch 6"}).click();
+  await page.waitForURL("**/50574");
+  assert.equal(state.mutations.length,0);
+  await page.goto("https://animeunity.cv/");
+  await page.locator(".track").getByRole("button",{name:"AnimeSaturn"}).click();
+  await page.waitForURL("https://www.animemars.org/anime/one-piece/ep-6");
+  await page.click("#al-anime-trigger");
+  await page.click("#al-cross-switch-btn");
+  await page.waitForURL("https://animeunity.cv/anime/12-one-piece/50574");
+  await page.click("#al-anime-trigger");
+  await page.evaluate(() => {
+    window.history.pushState(window.history.state,"","/archivio");
+    document.dispatchEvent(new window.Event("inertia:navigate"));
+  });
+  await page.getByRole("button",{name:"Account menu"}).waitFor();
+  assert.equal(await page.locator("#al-anime-trigger,#al-cross-switch-btn,#al-ep-save").count(),0);
   // Detail
-  await page.goto("https://animeunity.cx/anime/12-one-piece", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#al-control-bar #al-bar-status", { timeout: 10000 });
-  await page.waitForSelector("#al-slot-switch #al-cross-switch-btn", { timeout: 10000 });
-  const detailText = await page.locator("#al-control-bar").innerText();
-  assert.ok(detailText.includes("AL 5/1122"), "Detail dock displays tracked/max progress");
-  assert.ok(detailText.includes("One Piece"), "Detail dock displays blue AniList title link");
-  const titleHref = await page.locator("#al-control-bar .al-dock-title").getAttribute("href");
-  assert.equal(titleHref, "https://anilist.co/anime/21", "Title links directly to AniList");
-  assert.equal(await page.locator("#al-dock-anime-btn").count(), 0, "No second ⋯ dropdown next to PFP");
-
-  // User PFP menu must stay strictly user-only (no anime title/actions)
-  await page.click("#al-dock-avatar-btn");
-  await page.waitForSelector("#al-dock-menu.show", { timeout: 5000 });
-  const userMenuText = await page.locator("#al-dock-menu").innerText();
-  assert.ok(userMenuText.includes("Profile"), "User PFP menu has Profile");
-  assert.ok(!userMenuText.includes("One Piece"), "User PFP menu never mixes anime info");
-
+  await page.goto("https://animeunity.cv/anime/12-one-piece", { waitUntil: "domcontentloaded" });
+  await page.click("#al-anime-trigger");
+  await page.waitForSelector("#al-bar-status");
+  assert.equal(await page.locator(".al-dock-title").getAttribute("href"),"https://anilist.co/anime/21");
+  await page.getByRole("button",{name:"Account menu"}).click();
+  assert.equal(await page.locator("#al-home-user-pill .panel").innerText(),"Profile Logout");
   // Watch Ep 6 (next unwatched when progress=5) -> verify in-dock resume loading chip + AL_RESUME_SEEK + 86% sync
   await page.evaluate(() => {
     window.localStorage.setItem("al_resume_21", JSON.stringify({ ep: 6, time: 420, duration: 1500, percent: 28, updatedAt: Date.now() }));
   });
-  await page.goto("https://animeunity.cx/anime/12-one-piece/50574", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#al-control-bar #al-ep-save", { timeout: 10000 });
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50574", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".al-dock-al-value", { timeout: 10000 });
   await page.waitForSelector("#al-control-bar #al-dock-resume-loading", { timeout: 10000 });
   const watchText = await page.locator("#al-control-bar").innerText();
-  assert.ok(watchText.includes("AL 5/1122") && watchText.includes("Ep. 6"), "Watch dock displays tracked/max progress and current episode");
+  assert.ok(watchText.includes("AniList 5/1122") && /AnimeUnity\s*6/.test(watchText), "Watch dock displays tracked/max progress and current episode");
   assert.ok(watchText.includes("7:00"), "Watch dock displays in-dock resume loading chip");
+  await page.click("#al-anime-trigger");
   await page.waitForSelector("#al-skip-toggle-btn", { timeout: 10000 });
   await page.waitForSelector(".al-skip-pill-votes .is-upvote", { timeout: 5000 });
-  await page.waitForTimeout(200);
+  await page.getByRole("button",{name:"Close anime actions"}).click();
 
   // Verify AL_RESUME_SEEK dispatch when iframe posts AL_PLAYER_READY
   const resumeSeekTarget = await page.evaluate(async () => {
@@ -370,11 +395,12 @@ try {
   assert.equal(await page.evaluate(() => window.localStorage.getItem("al_resume_21")), null);
 
   // Watch Ep 3 (older episode when progress=6) -> simulate 90% playback -> MUST NOT overwrite progress
-  await page.goto("https://animeunity.cx/anime/12-one-piece/50571", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#al-control-bar #al-ep-save", { timeout: 10000 });
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50571", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".al-dock-al-value", { timeout: 10000 });
   await page.waitForTimeout(200);
 
   const beforeOld = state.mutations.length;
+  await page.getByText("Already watched", {exact:true}).click();
   await page.evaluate(() => {
     window.postMessage({ type: "PLAYER_EVENT", data: { event: "playerstate", position: 1350, duration: 1500, paused: false } }, "*");
   });
@@ -385,8 +411,8 @@ try {
   // Untracked anime Ep. 1: 30% saves local resume WITHOUT adding to AniList; 86% auto-adds as CURRENT Ep. 1
   state.progress = -1;
   state.untracked = true;
-  await page.goto("https://animeunity.cx/anime/12-one-piece/50570", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#al-control-bar #al-ep-save", { timeout: 10000 });
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50570", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".al-dock-al-value", { timeout: 10000 });
   await page.waitForTimeout(200);
 
   const beforeUntracked = state.mutations.length;
@@ -411,8 +437,8 @@ try {
   state.status = "COMPLETED";
   state.progress = 12;
   await page.evaluate(() => window.localStorage.removeItem("al_resume_21"));
-  await page.goto("https://animeunity.cx/anime/12-one-piece/50570", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#al-control-bar #al-ep-save", { timeout: 10000 });
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50570", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".al-dock-al-value", { timeout: 10000 });
   await page.waitForTimeout(200);
 
   const beforeCompletedRewatch = state.mutations.length;
@@ -431,34 +457,174 @@ try {
   const rewatchMut = state.mutations.slice(beforeCompletedRewatch).find((m) => m.progress === 1 && m.status === "REPEATING");
   assert.equal(rewatchMut, undefined, "Finishing Ep. 1 (>= 85%) of a COMPLETED anime keeps COMPLETED");
 
+  // Explicit rewatch and progress corrections.
+  await page.click("#al-anime-trigger");
+  await page.click("#al-rewatch");
+  const confirmRewatch = page.getByRole("dialog",{name:"Start rewatch?"});
+  await confirmRewatch.getByRole("button",{name:"Cancel"}).click();
+  assert.equal(state.progress,12);
+  if (!await page.locator("#al-rewatch").isVisible()) await page.click("#al-anime-trigger");
+  await page.click("#al-rewatch");
+  await confirmRewatch.getByRole("button",{name:"Start rewatch"}).click();
+  await page.locator('[aria-label="AniList 0/1122"]').waitFor();
+  assert.equal(state.status,"REPEATING");
+
+  state.untracked = true;
+  await page.goto("https://animeunity.cv/anime/12-one-piece");
+  await page.getByRole("button",{name:"Watch 1"}).waitFor();
+  await page.getByRole("button",{name:"Add to list"}).click();
+  await page.waitForSelector("#al-add",{state:"hidden"});
+  assert.deepEqual(state.mutations.at(-1),{mediaId:21,status:"PLANNING",progress:0});
+
+  state.progress = 5;
+  state.status = "CURRENT";
+  state.notes = "Keep this [sync:brother] [resume:ep=6,t=420,d=1500]";
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50574");
+  await page.getByRole("button",{name:"Mark 6 watched"}).waitFor();
+  await page.evaluate(()=>window.localStorage.setItem("al_resume_21",JSON.stringify({ep:6,time:420,duration:1500})));
+  state.fail = true;
+  await page.click("#al-ep-save");
+  await page.getByText("AniList error: Save failed").waitFor();
+  assert.equal(state.progress,5);
+  assert.ok(await page.evaluate(()=>window.localStorage.getItem("al_resume_21")));
+  state.fail = false;
+  state.delay = 80;
+  const previous = state.mutations.length;
+  await page.locator("#al-ep-save").evaluate(el=>{el.click();el.click();});
+  await page.locator('[aria-label="AniList 6/1122"]').waitFor();
+  assert.equal(state.mutations.length,previous+1);
+  assert.equal(state.notes,"Keep this [sync:brother]");
+  await page.click("#al-anime-trigger");
+  await page.click("#al-ep-dec");
+  await page.locator('[aria-label="AniList 5/1122"]').waitFor();
+  const finish = () => page.evaluate(()=>window.postMessage({type:"AL_PLAYBACK_STATE",currentTime:890,duration:1000},"*"));
+  await finish();
+  await page.waitForTimeout(150);
+  assert.equal(state.progress,5);
+
+  state.progress = 3;
+  await page.reload();
+  await page.getByRole("button",{name:"Mark 6 watched"}).waitFor();
+  await finish();
+  await page.getByText("Update AniList from 3 to 6?").waitFor();
+  await page.getByRole("button",{name:"Cancel"}).click();
+  await finish();
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator("#al-slot-prompt button").count(),0);
+  assert.equal(state.progress,3);
+  await page.click("#al-ep-save");
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.locator('[aria-label="AniList 6/1122"]').waitFor();
+  // A cached viewer is refreshed concurrently with this Home collection read.
+  state.nextAir = {episode:7,timeUntilAiring:172800};
+  await page.goto("https://animeunity.cv/");
+  await page.getByText("Next episode in 2d").click();
+  assert.equal(new URL(page.url()).pathname,"/");
+  state.nextAir = null;
+  state.progress = 5;
+  state.buddyProgress = 5;
+  state.buddyNotes = "[resume:ep=6,t=520,d=1500]";
+  state.notes = "Keep this [sync:brother] [resume:ep=6,t=240,d=1500]";
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50574");
+  await page.click("#al-anime-trigger");
+  state.fail = true;
+  await page.getByRole("button",{name:"Sync resume"}).click();
+  await page.getByText("AniList error: Save failed").waitFor();
+  assert.ok(state.notes.includes("t=240"));
+  assert.equal(await page.evaluate(()=>window.localStorage.getItem("al_resume_21")),null);
+  state.fail = false;
+  await page.click("#al-sync");
+  await page.waitForSelector("#al-sync",{state:"hidden"});
+  assert.equal(state.notes,"Keep this [sync:brother] [resume:ep=6,t=520,d=1500]");
+  assert.equal(state.progress,5);
+  // Top-level HTML video accepts a resume and yields to a manual seek during the grace period.
+  for (const manual of [true,false]) {
+    await page.reload();
+    await page.waitForSelector("#al-dock-resume-loading");
+    await page.evaluate(() => {
+      const video = document.createElement("video");
+      Object.defineProperty(video,"duration",{value:1500});
+      Object.defineProperty(video,"currentTime",{value:0,writable:true});
+      document.body.append(video);
+    });
+    if (manual) await page.locator("video").evaluate(video => {video.currentTime = 3; video.dispatchEvent(new window.Event("seeking"));});
+    await page.waitForTimeout(1200);
+    assert.equal(await page.locator("video").evaluate(video=>video.currentTime),manual ? 3 : 520);
+  }
   assert.deepEqual(errors, [], "Zero uncaught pageerrors on desktop");
   await ctx.close();
 
-  // 2. Mobile viewport bounds & dropdown test (iPhone SE, 375x667)
-  const mobileCtx = await browser.newContext(devices["iPhone SE"]);
-  await setupRoutes(mobileCtx, state);
-  await mobileCtx.addInitScript(`${shim}; document.addEventListener("DOMContentLoaded", () => setTimeout(() => { ${code}\n}, 50));`);
-  const mPage = await mobileCtx.newPage();
-  await mPage.goto("https://animeunity.cx/anime/12-one-piece/50574", { waitUntil: "domcontentloaded" });
-  await mPage.waitForSelector("#al-dock-avatar-btn", { timeout: 10000 });
-  await mPage.waitForSelector("#al-slot-switch #al-cross-switch-btn", { timeout: 10000 });
-
-  const mDock = await mPage.locator("#al-dock").boundingBox();
-  const mSwitch = await mPage.locator("#al-slot-switch").boundingBox();
-  const mSkip = await mPage.locator("#al-slot-skip").boundingBox();
-  const mBar = await mPage.locator("#al-control-bar").boundingBox();
-  assert.ok(mDock && mDock.x >= 0 && mDock.x + mDock.width <= 375, `iPhone SE dock within 375px (${JSON.stringify(mDock)})`);
-  const vpH = mPage.viewportSize()?.height || 568;
-  assert.ok(mSwitch && mSwitch.x <= 20 && mSwitch.y + mSwitch.height >= vpH - 30, `AnimeSaturn button is tucked in bottom-left corner (${JSON.stringify(mSwitch)})`);
-  assert.ok(mSkip && mBar && mSkip.y + mSkip.height <= mBar.y, "AniSkip separate dock is positioned above main dock");
-  assert.ok(mBar && mBar.height <= 120, `iPhone SE dock stays compact (height: ${mBar?.height})`);
-
-  await mPage.click("#al-dock-avatar-btn");
-  await mPage.waitForSelector("#al-dock-menu.show", { timeout: 5000 });
-  const mMenu = await mPage.locator("#al-dock-menu").boundingBox();
-  assert.ok(mMenu && mMenu.x >= 0 && mMenu.x + mMenu.width <= 375 && mMenu.height > 100, `iPhone SE PFP menu fully visible within 375px (${JSON.stringify(mMenu)})`);
-
-  await mobileCtx.close();
+  const layout = await browser.newContext();
+  const layoutState = {progress:5,status:"CURRENT",notes:"",mutations:[]};
+  await setupRoutes(layout,layoutState);
+  await layout.addInitScript(shim + ';document.addEventListener("DOMContentLoaded",()=>{'+code+'});');
+  const layoutPage = await layout.newPage();
+  const layoutErrors = [];
+  layoutPage.on("pageerror",err=>layoutErrors.push(err.message));
+  await layoutPage.goto("https://animeunity.cv/anime/12-one-piece/50574");
+  await layoutPage.waitForSelector("#al-anime-trigger");
+  for (const width of [320,375,390,430,768,1024,1440,667]) {
+    const height = width === 667 ? 375 : width < 500 ? 640 : 900;
+    await layoutPage.setViewportSize({width,height});
+    for (const colorScheme of ["light","dark"]) {
+      await layoutPage.emulateMedia({colorScheme});
+      const surface = await layoutPage.locator("#al-dock-row").evaluate(el=>window.getComputedStyle(el).backgroundColor);
+      assert.equal(surface,colorScheme === "light" ? "rgb(255, 255, 255)" : "rgb(32, 40, 49)");
+      const dock = await layoutPage.locator("#al-dock-row").boundingBox();
+      assert.ok(dock.x >= 0 && dock.x + dock.width <= width && dock.y + dock.height <= height && dock.height < 135);
+      if (process.env.AUDIT_SHOTS && [320,1440].includes(width)) {
+        await layoutPage.locator("video").evaluateAll(nodes=>nodes.forEach(node=>node.remove()));
+        await layoutPage.screenshot({path:`docs/audit/after-${width}-${colorScheme}.png`});
+      }
+      const player = await layoutPage.evaluate(() => {
+        let v = document.querySelector("video");
+        if (!v) {v = document.createElement("video");v.controls = true;v.style.cssText = "width:min(95vw,700px);height:min(30vh,220px)"; document.querySelector("main").append(v);}
+        const rect = v.getBoundingClientRect();
+        return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2) === v;
+      });
+      assert.equal(player,true,"Provider player remains visible and receives pointer events");
+      await layoutPage.click("#al-anime-trigger");
+      const controls = layoutPage.locator("#al-anime-menu :is(button,input,select,a):visible");
+      for (const control of await controls.all()) {
+        await control.scrollIntoViewIfNeeded();
+        const box = await control.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 0.1, JSON.stringify({width,box,control:await control.evaluate(el=>el.outerHTML.slice(0,120))}));
+        await control.click({trial:true, timeout:2500});
+      }
+      await layoutPage.getByRole("button",{name:"Close anime actions"}).click();
+    }
+  }
+  // Compare identical embedded players with and without userscript injection.
+  const baseline = await browser.newContext();
+  await setupRoutes(baseline,layoutState);
+  const plain = await baseline.newPage();
+  await plain.goto(layoutPage.url());
+  const geometry = async (target,width,height) => {
+    await target.setViewportSize({width,height});
+    return target.evaluate(async () => {
+      let iframe = document.querySelector("#geometry-player");
+      if (!iframe) {
+        iframe = document.createElement("iframe");
+        iframe.id = "geometry-player";
+        iframe.style.cssText = "width:100%;aspect-ratio:16/9;border:0";
+        iframe.srcdoc = '<body style="margin:0"><video controls style="display:block;width:100%;height:100%"></video></body>';
+        const loaded = new Promise(resolve => iframe.onload = resolve);
+        document.querySelector("main").prepend(iframe);
+        await loaded;
+      }
+      const measure = el => {
+        const rect = el.getBoundingClientRect();
+        return [rect.width,rect.height,window.getComputedStyle(el).transform,window.getComputedStyle(el).zoom];
+      };
+      return [measure(iframe),measure(iframe.contentDocument.querySelector("video"))];
+    });
+  };
+  for (const [w,h] of [[320,640],[667,375],[1440,900]]) {
+    assert.deepEqual(await geometry(layoutPage,w,h),await geometry(plain,w,h));
+  }
+  await baseline.close();
+  assert.deepEqual(layoutErrors,[]);
+  await layout.close();
   const budget = await browser.newContext();
   const budgetState = { ...state, notes: "", status: "CURRENT", progress: 5, mutations: [] };
   await setupRoutes(budget, budgetState);
@@ -468,16 +634,16 @@ try {
   episode.on("request", request => {
     if (request.url() === "https://graphql.anilist.co/") queries.push(request.postDataJSON().query);
   });
-  await episode.goto("https://animeunity.cx/anime/12-one-piece/50574");
-  await episode.waitForSelector("#al-bar-status");
+  await episode.goto("https://animeunity.cv/anime/12-one-piece/50574");
+  await episode.waitForSelector(".al-dock-al-value");
   await episode.waitForTimeout(800);
   assert.equal(queries.length, 2, "Opening an episode without a Buddy needs Viewer and Media");
   await episode.evaluate(() => window.postMessage({ type: "AL_PLAYBACK_STATE", currentTime: 1320, duration: 1440 }, "*"));
-  await episode.waitForFunction(() => document.querySelector(".al-dock-al-value")?.textContent.includes("6/1122"));
+  await episode.locator('[aria-label="AniList 6/1122"]').waitFor();
   assert.equal(queries.length, 3, "Completing an episode adds only one mutation");
   await budget.close();
 
-  const friendCode = fs.readFileSync("dist/import-friend-anilist.user.js", "utf8");
+  const friendCode = fs.readFileSync("_site/dist/import-friend-anilist.user.js", "utf8");
   const friend = await browser.newPage();
   const friendSaves = [];
   await friend.route("**/*", async route => {
@@ -496,6 +662,11 @@ try {
   });
   await friend.addInitScript(`${shim}; document.addEventListener("DOMContentLoaded", () => { ${friendCode} });`);
   await friend.goto("https://anilist.co/user/Friend/animelist");
+  for (const colorScheme of ["dark","light"]) {
+    await friend.emulateMedia({colorScheme});
+    const surface = await friend.locator(".al-friend-bar").evaluate(el=>window.getComputedStyle(el).backgroundColor);
+    assert.equal(surface,colorScheme === "light" ? "rgb(255, 255, 255)" : "rgb(32, 40, 49)");
+  }
   await friend.locator(".al-btn-arrow").click();
   await friend.locator('[data-status="COMPLETED"].al-drop-opt').click();
   await friend.waitForSelector('.al-split-box[data-status="COMPLETED"]');
@@ -503,7 +674,7 @@ try {
   assert.equal(friendSaves[0].progress, undefined, "Unknown total preserves progress");
   assert.equal(friendSaves[0].startedAt, undefined, "Existing start date is preserved");
   await friend.close();
-  console.log("✅ Hermetic E2E suite passed (Home, Detail, Resume Chip, 85% Sync, Old-Ep Guard, iPhone SE 375px Bounds)");
+  console.log(`Hermetic E2E passed on ${engine}`);
 } finally {
   await browser.close();
 }

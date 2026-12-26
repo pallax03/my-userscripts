@@ -1,38 +1,54 @@
-/** Fixed, DOM-independent mount points (centered bottom dock): the site's markup is never an anchor. */
-function ensureDock() {
-  let dock = document.getElementById("al-dock");
-  if (!dock) {
-    dock = document.createElement("div");
-    dock.id = "al-dock";
-    (document.body || document.documentElement).appendChild(dock);
-  }
-  return dock;
+import css from "./ui.scss?inline";
+
+export function scriptHost(id) {
+  const host = document.createElement("div");
+  host.id = id;
+  const root = host.attachShadow({mode:"open"});
+  const style = document.createElement("style");
+  style.textContent = css;
+  root.append(style);
+  return host;
 }
 
-function ensureMainRow(dock) {
-  let row = document.getElementById("al-dock-row");
-  if (!row) {
-    row = document.createElement("div");
+export function dockRoot() {
+  let host = document.getElementById("al-dock");
+  if (!host) {
+    host = scriptHost("al-dock");
+    host.style.cssText = "position:fixed;z-index:2147483645;right:max(8px,env(safe-area-inset-right));bottom:max(8px,env(safe-area-inset-bottom));width:max-content;max-width:calc(100% - max(8px,env(safe-area-inset-left)) - max(8px,env(safe-area-inset-right)));";
+    document.body.append(host);
+    const row = document.createElement("div");
     row.id = "al-dock-row";
-    row.className = "al-dock-row";
-    dock.appendChild(row);
+    host.shadowRoot.append(row);
   }
-  return row;
+  return host.shadowRoot;
 }
 
 export function slot(name) {
-  const id = `al-slot-${name}`;
-  let el = document.getElementById(id);
-  if (!el) {
-    const dock = ensureDock();
-    el = document.createElement("div");
-    el.id = id;
-    el.className = "al-slot";
-    if (name === "actions" || name === "switch" || name === "nav") {
-      ensureMainRow(dock).appendChild(el);
-    } else {
-      dock.appendChild(el);
-    }
+  const root = dockRoot();
+  const id = "al-slot-" + name;
+  let element = root.getElementById(id);
+  if (!element) {
+    element = document.createElement("div");
+    element.id = id;
+    const row = root.getElementById("al-dock-row");
+    if (["actions","nav"].includes(name)) row.append(element);
+    else row.before(element);
   }
-  return el;
+  return element;
+}
+
+export function bindPanel(trigger, panel) {
+  if ("showPopover" in panel) {
+    panel.popover = "auto";
+    trigger.popoverTargetElement = panel;
+    return () => panel.hidePopover();
+  }
+  panel.hidden = true;
+  const close = () => { panel.hidden = true; trigger.setAttribute("aria-expanded","false"); };
+  trigger.onclick = () => {
+    panel.hidden = !panel.hidden;
+    trigger.setAttribute("aria-expanded",String(!panel.hidden));
+  };
+  panel.onkeydown = e => { if (e.key === "Escape") { close(); trigger.focus(); } };
+  return close;
 }

@@ -35,7 +35,7 @@ describe("Resume notes & formatting", () => {
     assert.deepEqual(parsed, { ep: 4, time: 312, duration: 1440, percent: 22 });
 
     const updated = Resume.apply("Watched [sync:pallax]", { ep: 5, time: 120.4, duration: 1440.2 });
-    assert.equal(updated, "Watched [sync:pallax] [resume:ep=5,t=120,d=1440]");
+    assert.equal(updated, "Watched [sync:pallax] [resume:ep=5,t=120.4,d=1440.2]");
 
     assert.equal(Resume.clear(updated), "Watched [sync:pallax]");
     assert.equal(Resume.extract("no tag"), null);
@@ -241,4 +241,15 @@ describe("computeBuddySyncState", () => {
     assert.equal(res.syncKind, "completed");
     assert.equal(res.resumeToApply, null);
   });
+});
+
+it("restores a position at 84.93% even if the cached display percentage is 85", () => {
+  const localResume = { ep: 6, time: 849.3, duration: 1000, percent: 85 };
+  assert.deepEqual(resolveResumeAction({ trackedProgress: 5, activeEp: 6, localResume }), { action: "seek", time: 849.3 });
+});
+
+it("ignores a completed buddy behind the viewer and an invalid duration", () => {
+  const state = computeBuddySyncState({myProgress:7,buddyProgress:5,buddyStatus:"COMPLETED"});
+  assert.equal(state.canSync,false);
+  assert.equal(computeBuddySyncState({myProgress:5,buddyProgress:5,buddyResume:{ep:6,time:42,duration:0,percent:4}}).canSync,false);
 });

@@ -1,103 +1,54 @@
 import { build } from "vite";
 import monkey from "vite-plugin-monkey";
-import fs from "fs";
-import path from "path";
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { scripts, files, version } from "./release-info.mjs";
 
-try { process.loadEnvFile(); } catch (_) {}
+const watch = process.argv.includes("--watch");
+const outDir = path.resolve("_site/dist");
+fs.mkdirSync(outDir, {recursive:true});
+fs.mkdirSync("_site/oauth", {recursive:true});
 
-const isWatch = process.argv.includes("--watch") || process.argv.includes("-w");
-
-let manifest = {};
-try {
-  manifest = JSON.parse(fs.readFileSync(".release-please-manifest.json", "utf-8"));
-} catch (_) {}
-
-function syncToIcloud(distDir, outFile) {
-  const rawDir = process.env.SAFARI_USERSCRIPTS_ICLOUD_DIR?.trim();
-  if (!rawDir) return;
-
-  const cleanDir = rawDir
-    .replace(/^["']|["']$/g, "")
-    .replace(/^~/, process.env.HOME || "")
-    .replace(/\$\{(?:HOME)\}|\$HOME/g, process.env.HOME || "");
-
-  if (fs.existsSync(cleanDir)) {
-    const srcFile = path.join(distDir, outFile);
-    const destFile = path.join(cleanDir, outFile);
-    if (fs.existsSync(srcFile)) {
-      fs.copyFileSync(srcFile, destFile);
-      console.log(`   🔄 Synced ${outFile} -> Safari iCloud`);
-    }
-  }
+function buildGuide() {
+  const page = fs.readFileSync("src/pages/index.html", "utf8").replace("__VERSION__", version);
+  fs.writeFileSync("_site/index.html", page);
+  fs.writeFileSync("_site/oauth/index.html", page);
+  for (const asset of ["setup.js", "style.css"]) fs.copyFileSync("src/pages/" + asset, "_site/" + asset);
+  fs.copyFileSync("src/shared/anilist/config.js", "_site/config.js");
 }
 
-async function getScriptConfigs() {
-  const srcDir = path.resolve("src");
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-  const configs = [];
-
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === "shared") continue;
-    const metaPath = path.join(srcDir, entry.name, "meta.js");
-    if (fs.existsSync(metaPath)) {
-      const metaModule = await import(`file://${metaPath}`);
-      const getMeta = metaModule.default || metaModule;
-      configs.push(getMeta(manifest));
-    }
-  }
-
-  return configs;
+function metadata(script) {
+  const code = fs.readFileSync(path.join(outDir, script.outFile), "utf8");
+  const header = code.match(/^\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==/);
+  if (!header) throw new Error("Missing userscript metadata in " + script.name);
+  fs.writeFileSync(path.join(outDir, script.name + ".meta.js"), header[0] + "\n");
 }
 
-async function run() {
-  const distDir = path.resolve("dist");
-  if (!fs.existsSync(distDir)) {
-    fs.mkdirSync(distDir, { recursive: true });
-  }
-
-  const scripts = await getScriptConfigs();
-  console.log(`🚀 ${isWatch ? "Watching" : "Building"} ${scripts.length} userscripts with Vite...\n`);
-
-  for (const s of scripts) {
-    await build({
-      configFile: false,
-      plugins: [
-        monkey({
-          entry: path.resolve(s.entry),
-          userscript: s.meta,
-          build: {
-            fileName: s.outFile
-          }
-        }),
-        // Custom plugin to hook into Vite bundle completion for iCloud sync in watch mode
-        {
-          name: "userscript-icloud-sync",
-          writeBundle() {
-            syncToIcloud(distDir, s.outFile);
-          }
-        }
-      ],
-      build: {
-        outDir: distDir,
-        emptyOutDir: false,
-        minify: false,
-        watch: isWatch ? {} : null
-      }
-    });
-
-    if (!isWatch) {
-      console.log(`✅ dist/${s.outFile} built`);
+buildGuide();
+if (watch) fs.watch("src/pages", buildGuide);
+for (const script of scripts) {
+  const result = await build({
+    configFile:false,
+    plugins:[monkey({
+      entry:path.resolve(script.entry),
+      userscript:script.meta,
+      build:{fileName:script.outFile}
+    })],
+    build:{outDir, emptyOutDir:false, minify:false, watch:watch ? {} : null}
+  });
+  if (watch) result.on("event", event => {
+    if (event.code === "END") {
+      metadata(script);
+      buildGuide();
     }
-  }
-
-  if (isWatch) {
-    console.log("\n👀 Watch mode active. Changes in src/ will automatically rebuild and sync to iCloud.\n");
-  } else {
-    console.log("\n✨ Build completed successfully!");
-  }
+  });
+  else metadata(script);
 }
-
-run().catch((err) => {
-  console.error("Build failed:", err);
-  process.exit(1);
-});
+if (!watch) {
+  const lines = files.map(file => {
+    const hash = createHash("sha256").update(fs.readFileSync(path.join(outDir,file))).digest("hex");
+    return hash + "  " + file;
+  });
+  fs.writeFileSync(path.join(outDir,"SHA256SUMS"),lines.join("\n") + "\n");
+}

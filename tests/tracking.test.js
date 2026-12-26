@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { shouldAutoTrack, isEpisodeFinished, computeProgressUpdate } from "../src/sync-anilist/domain/tracking.js";
+import { watchDecision, shouldAutoTrack, isEpisodeFinished, computeProgressUpdate } from "../src/sync-anilist/domain/tracking.js";
 
 describe("domain/tracking shouldAutoTrack", () => {
   it("tracks next episode at >= 85% or ended, and blocks older episodes", () => {
@@ -10,8 +10,8 @@ describe("domain/tracking shouldAutoTrack", () => {
     assert.equal(shouldAutoTrack({ activeEp: 3, trackedProgress: 5, status: "CURRENT", percent: 95 }), false);
   });
 
-  it("allows REPEATING rewatch on any episode, and preserves COMPLETED", () => {
-    assert.equal(shouldAutoTrack({ activeEp: 4, trackedProgress: 12, status: "REPEATING", percent: 86 }), true);
+  it("preserves earlier REPEATING episodes, and preserves COMPLETED", () => {
+    assert.equal(shouldAutoTrack({ activeEp: 4, trackedProgress: 12, status: "REPEATING", percent: 86 }), false);
     assert.equal(shouldAutoTrack({ activeEp: 1, trackedProgress: 12, status: "COMPLETED", percent: 86 }), false);
     assert.equal(shouldAutoTrack({ activeEp: 5, trackedProgress: 12, status: "COMPLETED", percent: 95 }), false);
   });
@@ -29,7 +29,7 @@ describe("domain/tracking shouldAutoTrack", () => {
 describe("domain/tracking computeProgressUpdate", () => {
   const today = { year: 2026, month: 11, day: 19 };
 
-  it("sets CURRENT on untracked Ep. 1 and REPEATING when finishing Ep. 1 of COMPLETED anime", () => {
+  it("sets CURRENT on untracked Ep. 1 and protects completed history", () => {
     const newAnime = computeProgressUpdate({ mediaId: 21, newProgress: 1, totalEp: 24, entry: null, today });
     assert.equal(newAnime.params.status, "CURRENT");
     assert.equal(newAnime.params.progress, 1);
@@ -42,9 +42,7 @@ describe("domain/tracking computeProgressUpdate", () => {
       entry: { status: "COMPLETED", progress: 12, startedAt: { year: 2025, month: 1, day: 1 } },
       today
     });
-    assert.equal(rewatchStart.params.status, "REPEATING");
-    assert.equal(rewatchStart.params.progress, 1);
-    assert.equal(rewatchStart.isRewatching, true);
+    assert.equal(rewatchStart, null);
   });
 
   it("increments repeat count when completing a REPEATING anime", () => {
@@ -59,4 +57,35 @@ describe("domain/tracking computeProgressUpdate", () => {
     assert.equal(done.params.repeat, 2);
     assert.deepEqual(done.params.completedAt, today);
   });
+});
+
+it("requires confirmation for a gap and trusts actual time before rounding", () => {
+  assert.equal(shouldAutoTrack({ activeEp: 8, trackedProgress: 5, isEnded: true }), false);
+  assert.equal(isEpisodeFinished({ currentTime: 849.3, duration: 1000, percent: 85 }), false);
+});
+
+it("uses the same next episode for a resume, a watch link and the airing boundary", () => {
+  const entry = { progress: 5, status: "REPEATING" };
+  const media = { episodes: 12, nextAiringEpisode: { episode: 7 } };
+  const resume = { ep: 6, time: 849.3, duration: 1000, percent: 85 };
+  assert.deepEqual(watchDecision(entry,media,{...resume,ep:5},resume), {episode:6,latestAired:6,resume});
+  assert.equal(watchDecision({...entry,progress:6},media).episode,null);
+});
+
+it("limits writes to their declared intent and preserves rewatch history", () => {
+  const entry = {progress:5, status:"REPEATING", repeat:2};
+  for (const intent of ["advance","confirmed","buddy"]) {
+    assert.equal(computeProgressUpdate({mediaId:21,newProgress:3,entry,intent}),null);
+  }
+  assert.equal(computeProgressUpdate({mediaId:21,newProgress:3,entry,intent:"correct"}).params.progress,3);
+  assert.deepEqual(computeProgressUpdate({mediaId:21,newProgress:0,entry:{...entry,status:"COMPLETED"},intent:"rewatch"}).params,
+    {mediaId:21,progress:0,status:"REPEATING"});
+});
+
+
+it("never treats a planned season total as the number of aired episodes", () => {
+  const media = {status:"RELEASING",episodes:12,latestAired:5};
+  assert.equal(watchDecision({progress:5}, media).episode, null);
+  assert.equal(watchDecision({progress:4}, media).episode, 5);
+  assert.equal(watchDecision({progress:5}, {...media,status:"FINISHED"}).episode, 6);
 });

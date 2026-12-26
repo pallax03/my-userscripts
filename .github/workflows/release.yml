@@ -1,65 +1,105 @@
-name: Release Please
-
+name: Release
 on:
-  push:
-    branches:
-      - master
+  workflow_call:
 
-permissions:
-  contents: write
-  pull-requests: write
+concurrency:
+  group: production-release
+  cancel-in-progress: false
 
 jobs:
-  release-please:
+  release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     steps:
-      - name: Generate GitHub App Token
-        uses: actions/create-github-app-token@v3
-        id: app-token
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: verified-site
+          path: _site
+      - name: Identify the release and reject obsolete runs
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = "$GITHUB_SHA"
+          tag=v$(node -p "require('./package.json').version")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if ! gh release view v1.0.0 >/dev/null 2>&1; then
+            test "$tag" = v1.0.0
+            echo "first=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/create-github-app-token@v3
+        id: app
+        if: steps.version.outputs.first != 'true'
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      - name: Run Release Please
-        uses: googleapis/release-please-action@v5
-        id: release
+      - uses: googleapis/release-please-action@v5
+        id: please
+        if: steps.version.outputs.first != 'true'
         with:
-          token: ${{ steps.app-token.outputs.token }}
+          token: ${{ steps.app.outputs.token }}
+          target-branch: master
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-          target-branch: master
-
-      - name: Checkout master
-        if: ${{ steps.release.outputs.releases_created == 'true' }}
-        uses: actions/checkout@v7
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          ref: master
-
-      - name: Setup Node.js
-        if: ${{ steps.release.outputs.releases_created == 'true' }}
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        if: ${{ steps.release.outputs.releases_created == 'true' }}
-        run: npm ci
-
-      - name: Build Userscripts with bumped versions
-        if: ${{ steps.release.outputs.releases_created == 'true' }}
-        run: npm run build
-
-      - name: Commit and push updated dist bundles
-        if: ${{ steps.release.outputs.releases_created == 'true' }}
+      - name: Publish only artifacts verified at the tagged commit
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          FIRST: ${{ steps.version.outputs.first }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add dist/
-          if ! git diff --cached --quiet; then
-            git commit -m "chore(release): update dist bundles for release [skip ci]"
-            git push origin master
+          if [ "$FIRST" = true ]; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file CHANGELOG.md _site/dist/*
+          elif gh release view "$TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" || exit 0
+            gh release upload "$TAG" _site/dist/* --clobber
           else
-            echo "No changes in dist/ to commit."
+            exit 0
           fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.publish.outputs.tag
+        with:
+          path: _site
+
+  deploy:
+    needs: release
+    if: needs.release.outputs.tag
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: pages
+      - uses: actions/download-artifact@v5
+        with:
+          name: verified-site
+          path: _site
+      - name: Verify the public setup, callback and downloads
+        run: |
+          base=https://pallax03.github.io/my-userscripts
+          for attempt in {1..12}; do
+            echo "Checking deployment ($attempt/12)"
+            ok=yes
+            for file in index.html oauth/index.html config.js setup.js style.css dist/*; do
+              if ! curl --max-time 15 -fsS "$base/$file?build=$GITHUB_SHA" | cmp - "$file"; then
+                ok=no
+                break
+              fi
+            done
+            if [ "$ok" = yes ]; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+        working-directory: _site

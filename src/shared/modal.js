@@ -31,17 +31,12 @@ export function createModal({
 
   const isDrawer = variant === "drawer";
 
-  const overlay = document.createElement("div");
+  const overlay = document.createElement("dialog");
+  overlay.setAttribute("aria-label", title);
   overlay.id = id;
   overlay.className = `al-overlay ${isDrawer ? "al-overlay-drawer" : ""}`.trim();
-  overlay.style.cssText = isDrawer
-    ? "position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;z-index:2147483647!important;display:flex!important;align-items:stretch!important;justify-content:flex-end!important;margin:0!important;padding:0!important;box-sizing:border-box!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;"
-    : "position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;z-index:2147483647!important;display:flex!important;align-items:center!important;justify-content:center!important;margin:0!important;padding:16px!important;box-sizing:border-box!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;";
-
   const modal = document.createElement("div");
   modal.className = `al-modal ${isDrawer ? "al-drawer" : ""} ${className}`.trim();
-  modal.style.cssText = "position:relative!important;z-index:2147483647!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;";
-
   // Header
   const header = document.createElement("div");
   header.className = "al-modal-header";
@@ -71,15 +66,11 @@ export function createModal({
 
   // Dismissal handlers
   const close = () => {
-    document.removeEventListener("keydown", keyHandler);
+    if (overlay.open && overlay.close) overlay.close();
     overlay.remove();
-    if (typeof onClose === "function") onClose();
+    onClose?.();
   };
-
-  const keyHandler = (e) => {
-    if (e.key === "Escape") close();
-  };
-  document.addEventListener("keydown", keyHandler);
+  overlay.addEventListener("cancel", e => {e.preventDefault(); close();});
 
   header.querySelector(".al-modal-close-btn")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -121,6 +112,7 @@ export function createModal({
   overlay.appendChild(modal);
   const mountPoint = document.body || document.documentElement;
   mountPoint.appendChild(overlay);
+  if (overlay.showModal) overlay.showModal(); else overlay.open = true;
 
   return { overlay, modal, body: bodyEl, close };
 }

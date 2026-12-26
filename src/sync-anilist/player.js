@@ -2,8 +2,7 @@ import { Logger } from "../shared/logger.js";
 import {
   resolveManualSkipTarget,
   resolveEdSkipTarget,
-  hasPostCredits,
-  buildTimelineHighlightGradient
+  hasPostCredits
 } from "./skip-logic.js";
 
 export function initPlayer() {
@@ -13,7 +12,6 @@ export function initPlayer() {
   let nativeEd = null;
   let currentOp = null;
   let currentEd = null;
-  let lastHighlightKey = "";
   let autoSkip = false;
   let skipFallbackDuration = 85;
   let btn = null;
@@ -29,6 +27,7 @@ export function initPlayer() {
   let hasReportedPlayerReady = false;
   let lastNativeTimestampKey = "";
   let lastBroadcastTime = 0;
+  let manuallySought = false;
   let isProgrammaticSeek = false;
   let programmaticSeekTimeout = null;
   let isAniSkipDockOpen = false;
@@ -45,6 +44,7 @@ export function initPlayer() {
 
   function handleSeeking() {
     if (!isProgrammaticSeek) {
+      manuallySought = true;
       cancelActiveResume();
     }
   }
@@ -116,7 +116,7 @@ export function initPlayer() {
     if (typeof target !== "number" || target <= 0) return;
     const cur = getPos();
     // Companion mode: if video is already playing past 5s (e.g. site native resume), do not fight or overwrite
-    if (cur > 5) {
+    if (cur > 5 || manuallySought) {
       return;
     }
 
@@ -306,50 +306,10 @@ export function initPlayer() {
     };
   }
 
-  function updateTimelineHighlight() {
-    const dur = getDuration();
-    const gradient = buildTimelineHighlightGradient([currentOp, currentEd], dur);
-    const key = gradient || "none";
-    if (key === lastHighlightKey) return;
-    lastHighlightKey = key;
-
-    let styleEl = document.getElementById("al-timeline-highlight-style");
-    if (!gradient) {
-      styleEl?.remove();
-      return;
-    }
-
-    if (!styleEl) {
-      styleEl = document.createElement("style");
-      styleEl.id = "al-timeline-highlight-style";
-      (document.head || document.documentElement).appendChild(styleEl);
-    }
-
-    styleEl.textContent = `
-      .jw-cue.au-segment-intro,
-      .jw-cue.au-segment-outro {
-        background-color: rgba(250, 204, 21, 0.95) !important;
-      }
-      .jw-timesegment-container::after,
-      .jw-slider-time > .jw-slider-container > .jw-rail::after,
-      media-time-slider .vds-slider-track::after,
-      .vds-time-slider .vds-slider-track::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        pointer-events: none;
-        border-radius: inherit;
-        z-index: 5;
-        background: ${gradient};
-      }
-    `;
-  }
-
   function computeAdjustedOp() {
     const dur = getDuration();
     currentOp = adjustSegmentForBumper(rawOp || nativeOp, dur);
     currentEd = adjustSegmentForBumper(rawEd || nativeEd, dur);
-    updateTimelineHighlight();
   }
 
   function checkNativeTimestamps() {
@@ -524,9 +484,6 @@ export function initPlayer() {
     });
 
     const target = document.body || document.documentElement;
-    if (window.getComputedStyle(target).position === "static") {
-      target.style.position = "relative";
-    }
     target.appendChild(btn);
   }
 
@@ -710,6 +667,7 @@ export function initPlayer() {
     true
   );
 
-  setInterval(checkTime, 250);
+  checkTime();
+  setInterval(checkTime, 2000);
   notifyReady();
 }

@@ -1,0 +1,13 @@
+@use "../shared/theme";
+@mixin controls {
+.al-aniskip-dock {
+  @include theme.theme;
+  position:fixed;bottom:max(100px,env(safe-area-inset-bottom));right:max(8px,env(safe-area-inset-right));
+  max-width:calc(100vw - 16px);max-height:60dvh;overflow:auto;z-index:2147483646;
+  padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  :is(button,input,select) {min-height:44px;min-width:44px;max-width:100%;font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px}
+  .al-dock-contrib-row {display:flex;flex-wrap:wrap;gap:4px;padding-block:2px}
+  .is-hidden {display:none}
+  .is-active,.is-active-target {outline:2px solid var(--accent)}
+}
+}

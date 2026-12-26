@@ -1,3 +1,4 @@
+import { episodeDecision } from "./domain/tracking.js";
 import { computeBuddySyncState } from "./buddy.js";
 
 /**
@@ -17,9 +18,9 @@ export function deriveDockState({
   const isRewatching = entry?.status === "REPEATING";
   const isWatchEp = Boolean(isWatch && activeEp > 0);
 
-  const isCurrentTracked = Boolean(isWatchEp && !isRewatching && progress > 0 && activeEp === progress);
-  const isPast = Boolean(isWatchEp && !isRewatching && progress > 0 && activeEp < progress);
-  const isAhead = Boolean(isWatchEp && (!entry || isRewatching || activeEp > progress));
+  const isCurrentTracked = Boolean(isWatchEp && progress > 0 && activeEp === progress);
+  const isPast = Boolean(isWatchEp && progress > 0 && activeEp < progress);
+  const isAhead = Boolean(isWatchEp && episodeDecision({progress, activeEpisode: activeEp, status: entry?.status}) !== "watched");
 
   const isBuddyCompleted = Boolean(buddyData?.isCompleted);
   const buddySync = buddyData?.name

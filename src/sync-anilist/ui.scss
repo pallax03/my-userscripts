@@ -1,0 +1,80 @@
+@use "calibration";
+@use "../shared/theme";
+:host { all: initial; @include theme.theme; display:block; }
+*, *::before, *::after { box-sizing:border-box; }
+[hidden] {display:none !important}
+button,select,input,a {font:inherit; min-height:var(--target); min-width:var(--target);}
+button,select,input {border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--ink);padding:6px 10px;}
+button,a,select {cursor:pointer;}
+button:disabled {opacity:.55;cursor:default}
+a {color:var(--accent);display:inline-flex;align-items:center;}
+:focus-visible {outline:3px solid var(--accent);outline-offset:1px}
+.primary {background:var(--accent);color:var(--on-accent);border-color:transparent;}
+.success {color:var(--success)}
+.danger {color:var(--danger)}
+#al-dock-row,#al-slot-prompt,#al-slot-now,#al-dock-banner {width:fit-content;margin-inline-start:auto;}
+#al-dock-row,.panel,.shelf,dialog,#al-slot-prompt:not(:empty),#al-dock-banner {
+ background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);
+ padding:var(--space);box-shadow:0 4px 20px #0002;
+}
+#al-control-bar, .row, .summary, .commands,header,.al-dock-skip-cluster {display:flex;align-items:center;gap:var(--space);flex-wrap:wrap}
+.summary {font-variant-numeric:tabular-nums;}
+.summary strong {font-weight:700}
+.summary span,.muted {color:var(--muted)}
+.panel {position:fixed;inset:auto max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) auto;margin:0;width:min(330px,calc(100vw - 16px));max-height:calc(100dvh - 20px);overflow:auto;overscroll-behavior:contain;z-index:2}
+@supports (position-anchor: --al-menu) {
+ #al-anime-menu {position-anchor:--al-menu;bottom:anchor(top);position-try-fallbacks:flip-block;max-height:min(65dvh,520px)}
+ #al-anime-trigger {anchor-name:--al-menu}
+}
+.panel header,header {justify-content:space-between}
+.panel section {padding-block:8px;border-block-start:1px solid var(--line)}
+.panel h3 {font-size:13px;color:var(--muted);margin:0 0 6px}
+.panel input[type=number] {width:5.5em}
+.al-buddy-list {max-height:25vh;overflow:auto}
+#al-slot-prompt:not(:empty) {margin-block-end:4px;}
+#al-dock-banner {font-size:13px}
+#al-slot-now:not(:empty) {margin-block-end:4px}
+#al-slot-nav:empty,#al-slot-actions:empty {display:none}
+@container (max-width: 470px) {
+ .track {grid-auto-columns:min(46%,160px)}
+}
+.shelf {container-type:inline-size}
+.shelf h2,dialog h2 {font-size:18px;margin:0}
+.track,.grid {display:grid;gap:12px;padding:8px 2px}
+.track {grid-auto-flow:column;grid-auto-columns: minmax(136px,160px);overflow-x:auto;scroll-snap-type:x proximity;}
+.grid {grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr))}
+article {display:grid;align-content:start;gap:4px;scroll-snap-align:start}
+article img {width:100%;height:100px;object-fit:cover;border-radius:8px;background:var(--soft)}
+article strong {overflow-wrap:anywhere}
+dialog {width:min(720px,calc(100% - 24px));max-height:90dvh;overflow:auto;overscroll-behavior:contain;}
+dialog::backdrop {background:#121c2999}
+@media (prefers-reduced-motion:reduce) {* {scroll-behavior:auto;animation:none;transition:none}}
+@media (max-width:480px) {
+  #al-control-bar {display:grid;gap:2px}
+  .summary {justify-content:space-between}
+  .commands {justify-content:flex-end}
+}
+select {appearance:none;height:44px;background:var(--soft);border:1px solid var(--line);padding-inline:12px}
+summary {display:list-item;cursor:pointer;min-height:44px;padding:12px 4px;color:var(--accent)}
+.al-buddy-list {display:grid;gap:4px}
+
+@include calibration.controls;
+
+.service,.provider-logo,.list-logo {display:inline-flex;align-items:center;gap:6px}
+.provider-logo,.list-logo {justify-content:center;width:30px;height:30px;border-radius:8px;background:#1a2938;color:white;font-size:12px;font-weight:750;overflow:hidden}
+.provider-logo img,.list-logo svg {width:100%;height:100%;object-fit:contain}
+#al-control-bar.minimized > :not(.commands),#al-control-bar.minimized .commands > :not(.collapse) {display:none}
+#al-control-bar .summary {min-width:0;overflow-wrap:anywhere}
+@media(min-width:769px) {
+  #al-dock-row {font-size:18px;--target:54px;padding:12px;border-radius:18px}
+  #al-control-bar {gap:16px}
+}
+@media(max-width:768px) {
+  #al-control-bar {display:grid}
+  .desktop-name {display:none}
+  .provider-logo,.list-logo {width:22px;height:22px}
+  .summary {justify-content:space-between}
+}
+#al-dock-row:not(:has(button)) {display:none}
+.summary .provider-logo {background:#205846;color:white;letter-spacing:.02em}
+.provider-logo[data-service="AnimeSaturn"] {background:#553c7c}

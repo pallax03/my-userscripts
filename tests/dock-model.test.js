@@ -17,17 +17,17 @@ describe("dock-model deriveDockState", () => {
     assert.equal(state.episodeMode, "detail");
   });
 
-  it("treats REPEATING (rewatch) episodes <= progress as pending, never as watched", () => {
+  it("treats REPEATING (rewatch) episodes <= progress as watched", () => {
     const state = deriveDockState({
       media: { ...baseMedia, mediaListEntry: { status: "REPEATING", progress: 12 } },
       activeEp: 3,
       isWatch: true
     });
     assert.equal(state.isRewatching, true);
-    assert.equal(state.isPast, false);
+    assert.equal(state.isPast, true);
     assert.equal(state.isCurrentTracked, false);
-    assert.equal(state.isAhead, true);
-    assert.equal(state.episodeMode, "pending");
+    assert.equal(state.isAhead, false);
+    assert.equal(state.episodeMode, "past");
   });
 
   it("marks Watch episode as tracked when activeEp === progress in CURRENT", () => {
