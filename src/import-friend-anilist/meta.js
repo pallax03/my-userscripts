@@ -16,7 +16,7 @@ export default (version) => ({
     ],
     updateURL: "https://pallax03.github.io/my-userscripts/dist/import-friend-anilist.meta.js",
     downloadURL: "https://pallax03.github.io/my-userscripts/dist/import-friend-anilist.user.js",
-    grant: ["GM_getValue", "GM_setValue", "GM_deleteValue"],
+    grant: ["GM.getValue", "GM.setValue", "GM.deleteValue", "GM_getValue", "GM_setValue", "GM_deleteValue"],
     "run-at": "document-idle"
   }
 });

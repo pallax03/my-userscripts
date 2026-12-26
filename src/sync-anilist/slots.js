@@ -1,12 +1,11 @@
+import { applyStyles } from "../shared/styles.js";
 import css from "./ui.scss?inline";
 
 export function scriptHost(id) {
   const host = document.createElement("div");
   host.id = id;
   const root = host.attachShadow({mode:"open"});
-  const style = document.createElement("style");
-  style.textContent = css;
-  root.append(style);
+  applyStyles(root, css);
   return host;
 }
 
