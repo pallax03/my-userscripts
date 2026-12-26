@@ -1,6 +1,6 @@
 import { BaseProvider } from "./base.js";
 import { getAnimeMetadata, getCurrentEpisode, getTotalEpisodes, getEpisodeUrl, resolveAnimeUnityAnime } from "../../shared/animeunity/site.js";
-import { slot } from "../slots.js";
+import { Storage } from "../../shared/storage.js";
 
 export class AnimeUnityProvider extends BaseProvider {
   constructor() {
@@ -17,7 +17,7 @@ export class AnimeUnityProvider extends BaseProvider {
 
   isWatchPage() {
     return /^\/anime\/\d+[^/]*\/\d+/.test(location.pathname) ||
-      Boolean(document.querySelector("iframe[src*='vixcloud'], iframe[src*='embed']"));
+      this.isAnimePage() && Boolean(document.querySelector("iframe[src*='vixcloud'], iframe[src*='embed']"));
   }
 
   getAnimeInfo() {
@@ -43,16 +43,12 @@ export class AnimeUnityProvider extends BaseProvider {
     return main ? { element: main, position: "prepend" } : null;
   }
 
-  getNavAnchor() {
-    return null;
-  }
-
-  getActionsAnchor() {
-    return { element: slot("actions"), position: "append" };
-  }
-
-  getVideoBottomAnchor() {
-    return document.getElementById("al-dock-skip-slot");
+  rememberMedia(media) {
+    const {animeId,slug,anilistId} = getAnimeMetadata();
+    if (!animeId || !slug) return;
+    const map = Storage.get("al_au_map") || {};
+    Storage.set("al_au_ver",2);
+    Storage.set("al_au_map",{...map,[media.id]:{id:animeId,slug,verified:anilistId === media.id,updatedAt:Date.now()}});
   }
 
   async resolveTargetUrl(media, targetEp = 1) {

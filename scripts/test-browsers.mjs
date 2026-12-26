@@ -1,0 +1,11 @@
+import { execFileSync } from "node:child_process";
+
+const engines = process.env.PW_ENGINE ? [process.env.PW_ENGINE] : ["chrome", "webkit"];
+for (const engine of engines) {
+  if (!["chrome","webkit"].includes(engine)) throw new Error("Unknown browser " + engine);
+  for (const suite of ["setup", "hermetic"]) {
+    execFileSync(process.execPath, ["scripts/e2e-" + suite + ".mjs"], {
+      env:{...process.env,PW_ENGINE:engine}, stdio:"inherit"
+    });
+  }
+}

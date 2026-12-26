@@ -1,8 +1,4 @@
 #!/bin/sh
-# Automatically lint, test, build, validate, sync to iCloud, and stage bundles before commit
 set -e
 npm run lint
 npm test
-npm run build
-npm run validate
-git add dist/

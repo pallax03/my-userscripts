@@ -1,0 +1,30 @@
+@mixin theme {
+  color-scheme: light dark;
+  --surface: #fff;
+  --soft: #edf2f7;
+  --ink: #192532;
+  --muted: #465769;
+  --accent: #114f9c;
+  --on-accent: white;
+  --success: #176140;
+  --pending: #775000;
+  --danger: #a52433;
+  --line: #a6b1bc;
+  --radius: 12px;
+  --space: 8px;
+  --target: 44px;
+  font: 500 14px/1.4 system-ui, sans-serif;
+  color: var(--ink);
+  @media (prefers-color-scheme: dark) {
+    --surface: #202831;
+    --soft: #303e4d;
+    --ink: #f2f5f8;
+    --muted: #c1ccda;
+    --accent: #9dcaff;
+    --on-accent: #09284b;
+    --success: #8be2af;
+    --pending: #ffce75;
+    --danger: #ffadb4;
+    --line: #738396;
+  }
+}

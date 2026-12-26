@@ -1,171 +1,72 @@
-import { Storage } from "../storage.js";
+import { SITE, CALLBACK, CLIENT, PENDING, TOKEN, validAttempt, validClient } from "./config.js";
 import { showToast } from "../toast.js";
-import { AniListAPI } from "./api.js";
-import { iconHtml, KeyRound, ExternalLink, Check } from "../icons.js";
-
-import { createModal } from "../modal.js";
 
 export const getTodayDate = () => {
   const d = new Date();
   return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() };
 };
 
-export const handleOAuthRedirect = () => {
-  if (window.location.hostname.includes("anilist.co") && window.location.pathname.includes("/oauth")) {
-    const raw = (window.location.hash || "").replace(/^#/, "") || (window.location.search || "").replace(/^\?/, "");
-    const params = new URLSearchParams(raw);
-    const token = params.get("access_token");
-    const state = params.get("state");
+export function migrateAuth() {
+  // Older releases mirrored a shared application's token into each site's storage.
+  try { localStorage.removeItem(TOKEN); } catch { /* Storage can be disabled. */ }
+  if (!validClient(GM_getValue(CLIENT))) GM_deleteValue(TOKEN);
+}
 
-    if (token) {
-      Storage.set("anilist_token", token);
+// Each installed userscript has its own GM storage. Only the exact setup and
+// callback pages may coordinate a single authorization across those stores.
+export function setupPage(script) {
+  if (location.origin !== new URL(SITE).origin) return false;
+  const path = location.origin + location.pathname;
+  if (window.top !== window || ![SITE, CALLBACK].includes(path)) return true;
 
-      // Channel 1: postMessage to opener
-      try {
-        if (window.opener) {
-          window.opener.postMessage({ type: "AL_AUTH_SUCCESS", token }, "*");
-        }
-      } catch (_) {}
-
-      // Channel 2: Redirect return URL via OAuth state
-      if (state) {
-        try {
-          const returnUrl = new URL(decodeURIComponent(state));
-          if (/(?:^|\.)(?:animeunity|animesaturn|saturncdn)\./i.test(returnUrl.hostname)) {
-            returnUrl.searchParams.set("al_token", token);
-            window.location.href = returnUrl.toString();
-            return true;
-          }
-        } catch (_) {}
-      }
-
-      document.body.innerHTML = `
-        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#0b131e;color:#fff;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;">
-          <div style="width:52px;height:52px;border-radius:50%;background:rgba(20,184,166,0.18);color:#14b8a6;display:flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:12px;border:1px solid #14b8a6;box-shadow:0 0 16px rgba(20,184,166,0.3);">✓</div>
-          <h2 style="color:#14b8a6;margin:0 0 6px 0;font-size:20px;font-weight:700;">AniList Connected!</h2>
-          <p style="color:#94a3b8;font-size:13px;margin:0 0 16px 0;">Token saved successfully. Returning to streaming...</p>
-        </div>
-      `;
-
-      setTimeout(() => {
-        try { window.close(); } catch (_) {}
-      }, 1000);
-      return true;
-    }
+  function report(status) {
+    document.dispatchEvent(new CustomEvent("al:status", {detail:JSON.stringify({
+      script, status, id:GM_getValue(CLIENT, ""), connected:!!GM_getValue(TOKEN)
+    })}));
   }
-  return false;
-};
 
-export const handleUrlToken = () => {
-  const params = new URLSearchParams(window.location.search);
-  if (params.has("al_token")) {
-    const token = params.get("al_token").trim();
-    Storage.set("anilist_token", token);
-    params.delete("al_token");
-    const query = params.toString() ? `?${params}` : "";
-    window.history.replaceState({}, document.title, window.location.pathname + query + window.location.hash);
-    return token;
+  document.addEventListener("al:discover", () => report("ready"));
+  if (path === SITE) {
+    document.addEventListener("al:reset", () => {
+      for (const key of [TOKEN, CLIENT, PENDING]) GM_deleteValue(key);
+      report("reset");
+    });
+    document.addEventListener("al:begin", event => {
+      const attempt = JSON.parse(event.detail);
+      if (!validAttempt(attempt, attempt.state)) return;
+      GM_setValue(PENDING, event.detail);
+      if (GM_getValue(PENDING) === event.detail) report("pending");
+    });
+  } else {
+    document.addEventListener("al:complete", event => {
+      const {state, token} = JSON.parse(event.detail);
+      const pending = JSON.parse(GM_getValue(PENDING, "null"));
+      if (!validAttempt(pending, state) || typeof token !== "string" || !token) return;
+      GM_deleteValue(PENDING);
+      GM_deleteValue(TOKEN);
+      GM_setValue(CLIENT, pending.id);
+      GM_setValue(TOKEN, token);
+      if (GM_getValue(CLIENT) === pending.id && GM_getValue(TOKEN) === token) report("saved");
+    });
   }
-  return null;
-};
+  report("ready");
+  return true;
+}
 
-export const openTokenModal = (onTokenSaved) => {
-  const oauthUrl = typeof AniListAPI.getOAuthUrl === "function"
-    ? AniListAPI.getOAuthUrl(window.location.href)
-    : AniListAPI.oauthUrl;
-
-  let authFinished = false;
-  const finishAuth = (token) => {
-    if (authFinished) return;
-    authFinished = true;
-    if (token) {
-      Storage.set("anilist_token", token);
-      showToast("✓ AniList Connected!");
-      if (typeof onTokenSaved === "function") onTokenSaved();
-    }
-  };
-
-  // Channel 1 listener: Direct postMessage
-  const onMessage = (e) => {
-    if (e.data?.type === "AL_AUTH_SUCCESS" && e.data.token) {
-      window.removeEventListener("message", onMessage);
-      finishAuth(e.data.token);
-    }
-  };
-  window.addEventListener("message", onMessage);
-
-  // 1. Try seamless popup flow
-  let authWin = null;
-  try {
-    authWin = window.open(oauthUrl, "anilist_auth", "width=600,height=750,menubar=no,toolbar=no");
-  } catch (_) {}
-
-  if (authWin) {
-    showToast("Waiting for AniList authorization...", false, 3500);
-    const timer = setInterval(() => {
-      const token = Storage.get("anilist_token");
-      if (token) {
-        clearInterval(timer);
-        finishAuth(token);
-      } else if (authWin.closed) {
-        clearInterval(timer);
-        setTimeout(() => {
-          if (!authFinished && !Storage.get("anilist_token")) {
-            showFallbackModal(oauthUrl, finishAuth);
-          }
-        }, 500);
-      }
-    }, 600);
+export function openTokenModal(onTokenSaved) {
+  const destination = validClient(GM_getValue(CLIENT)) ? SITE + "?connect=1" : SITE;
+  const popup = window.open(destination, "_blank");
+  if (!popup) {
+    location.assign(destination);
     return;
   }
-
-  // 2. Fallback modal if popup blocked
-  showFallbackModal(oauthUrl, finishAuth);
-};
-
-function showFallbackModal(oauthUrl, onTokenSaved) {
-  const { modal } = createModal({
-    id: "al-token-modal",
-    icon: KeyRound,
-    title: "Connect AniList",
-    subtitle: "Authorize access to sync episodes and lists",
-    body: `
-      <a href="${oauthUrl}" target="_blank" rel="noopener noreferrer" class="al-auth-link">
-        <span class="d-flex align-items-center" style="gap:8px;">
-          ${iconHtml(ExternalLink, { width: 14, height: 14 })}
-          <span>1. Open AniList Authorization</span>
-        </span>
-        <span class="al-auth-tag">OAuth</span>
-      </a>
-      <p class="al-auth-hint">Authorize access, copy the generated token and paste it below:</p>
-
-      <div class="al-input-group">
-        <input type="password" id="al-tok-in" placeholder="Paste access token here..." value="${Storage.get("anilist_token") || ""}" autocomplete="off" spellcheck="false" />
-      </div>
-    `,
-    actions: [
-      { label: "Cancel", secondary: true, onClick: ({ close }) => close() },
-      {
-        label: "Save Token",
-        primary: true,
-        icon: Check,
-        id: "al-m-ok",
-        onClick: async ({ close, modal }) => {
-          const val = modal.querySelector("#al-tok-in")?.value.trim();
-          if (val) {
-            Storage.set("anilist_token", val);
-            showToast("✓ Token saved");
-            close();
-            if (typeof onTokenSaved === "function") await onTokenSaved(val);
-          }
-        }
-      }
-    ]
-  });
-
-  const input = modal.querySelector("#al-tok-in");
-  setTimeout(() => input?.focus(), 60);
-  input?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") modal.querySelector("#al-m-ok")?.click();
-  });
+  popup.opener = null;
+  const deadline = Date.now() + 600000;
+  const timer = setInterval(() => {
+    const connected = GM_getValue(TOKEN);
+    if (!connected && !popup.closed && Date.now() < deadline) return;
+    clearInterval(timer);
+    if (connected) onTokenSaved?.();
+    else showToast("Connection cancelled. Try again.", true);
+  }, 750);
 }

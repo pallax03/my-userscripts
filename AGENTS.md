@@ -1,6 +1,6 @@
 # Userscript maintenance
 
-Read [the product contracts](docs/SPEC.md) before changing behavior. Edit sources in `src/` and regenerate both installable bundles.
+Read [the product contracts](docs/SPEC.md) before changing behavior. Edit sources in `src/` and regenerate both installable bundles in `_site/dist/`. Keep the initial migration copies in `dist/` pinned.
 
 - Keep AniList authoritative, OAuth one-click and settings minimal.
 - Prefer structured page data, same-origin APIs and URL patterns. Match provider families across domains. Keep player controls outside JWPlayer internals.

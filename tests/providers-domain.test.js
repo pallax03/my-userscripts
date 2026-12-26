@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { detectProviderName } from "../src/sync-anilist/providers/index.js";
-import { getCandidateBaseUrls } from "../src/sync-anilist/components/cross-switch.js";
+import { UNITY, SATURN, trustedProvider, saveDirectory } from "../src/shared/provider-origins.js";
 
 describe("providers/index detectProviderName", () => {
   it("matches AnimeUnity across TLDs and subdomains", () => {
@@ -51,17 +51,32 @@ describe("providers/index detectProviderName", () => {
   });
 });
 
-describe("cross-switch getCandidateBaseUrls", () => {
-  it("prioritizes stored base URL, then current hostname TLD, then fallback TLDs without duplicates", () => {
-    const urls = getCandidateBaseUrls("AnimeSaturn", "https://www.animesaturn.cc/", "www.animeunity.cx");
-    assert.equal(urls[0], "https://www.animesaturn.cc");
-    assert.equal(urls[1], "https://www.animesaturn.cx");
-    assert.equal(new Set(urls).size, urls.length);
-  });
+it("trusts pinned Unity and only published Saturn origins after a rotation", () => {
+  assert.equal(trustedProvider(UNITY), "AnimeUnity");
+  assert.equal(trustedProvider(SATURN), "AnimeSaturn");
+  saveDirectory(["https://www.animemars.org"]);
+  assert.equal(trustedProvider("https://www.animemars.org"), "AnimeSaturn");
+  for (const origin of [SATURN,"https://animeunity.cx","https://animeunity.cv.example.org"]) {
+    assert.equal(trustedProvider(origin), null);
+  }
+});
 
-  it("uses current TLD first when no stored base URL is available", () => {
-    const urls = getCandidateBaseUrls("AnimeUnity", "", "www.animesaturn.to");
-    assert.equal(urls[0], "https://www.animeunity.to");
-    assert.ok(urls.includes("https://www.animeunity.cx"));
-  });
+it("falls back to the directory when a cached host redirects to a clone and refresh fails", async () => {
+  const {resolveSaturnUrl} = await import("../src/sync-anilist/providers/cross-site.js");
+  const requests = [];
+  globalThis.location = new URL(UNITY);
+  globalThis.GM_xmlhttpRequest = ({url,onload,onerror}) => {
+    requests.push(url);
+    if (url.includes("/api/search")) {
+      onload({status:200, finalUrl:"https://animesaturn.fake/api/search", responseText:'{"results":[]}'});
+    } else onerror();
+  };
+  try {
+    saveDirectory(["https://www.animesaturn.cc"]);
+    assert.equal(await resolveSaturnUrl({id:21},6), "https://www.animesaturn.me/");
+    assert.deepEqual(requests,["https://www.animesaturn.cc/api/search?q=naruto","https://www.animesaturn.me/"]);
+  } finally {
+    delete globalThis.location;
+    delete globalThis.GM_xmlhttpRequest;
+  }
 });

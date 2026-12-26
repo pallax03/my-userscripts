@@ -39,7 +39,8 @@ describe("providers/base", () => {
       const wrongId = scoreSearchResult({ title: "Other Anime", anilist_id: 999, dub: 0 }, media, false);
 
       assert.ok(subMatch > dubMismatch);
-      assert.ok(subMatch > wrongId);
+      assert.ok(wrongId < 50);
+      assert.ok(scoreSearchResult({title:"Another Series"}, media) < 50);
     });
 
     it("prefers ITA dub when isDubPref is true", () => {

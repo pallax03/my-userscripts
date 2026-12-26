@@ -1,4 +1,5 @@
-import { BaseProvider, cleanTitle, generateSearchCandidates, extractSeason, scoreSearchResult } from "./base.js";
+import { resolveSaturnUrl } from "./cross-site.js";
+import { BaseProvider, cleanTitle } from "./base.js";
 import { Storage } from "../../shared/storage.js";
 
 function sanitizeSaturnCache() {
@@ -195,18 +196,11 @@ export class AnimeSaturnProvider extends BaseProvider {
     return null;
   }
 
-  getActionsAnchor() {
-    const epSection = document.querySelector("section[x-data*='epList'], section:has(.ep-tile), .episodes-list, .ag-episodes");
-    if (epSection) return { element: epSection, position: "before" };
-    const toolbar = document.querySelector(".watch-toolbar, .ag-cta");
-    if (toolbar) return { element: toolbar, position: "before" };
-    return null;
-  }
-
-  getVideoBottomAnchor() {
-    const toolbar = document.querySelector(".watch-toolbar");
-    if (toolbar) return toolbar;
-    return document.querySelector(".player-card");
+  rememberMedia(media) {
+    const slug = location.pathname.match(/\/anime\/([^/]+)/)?.[1];
+    if (!slug) return;
+    const map = Storage.get("al_as_map") || {};
+    Storage.set("al_as_map",{...map,[media.id]:{...map[media.id],slug,malId:media.idMal,updatedAt:Date.now()}});
   }
 
   highlightEpisodes(trackedProgress) {
@@ -232,80 +226,6 @@ export class AnimeSaturnProvider extends BaseProvider {
   }
 
   async resolveTargetUrl(media, targetEp = 1) {
-    if (!media?.id) return null;
-
-    const pref = Storage.get("al_pref_language") || "sub";
-    const isDubPref = pref === "dub";
-
-    const rawMap = Storage.get("al_as_map");
-    const map = (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) ? rawMap : {};
-    const cached = map[media.id];
-
-    // Validate cached entry: ensure season and franchise subtitles match
-    if (cached?.slug) {
-      const mediaSeason = extractSeason(media.title?.romaji || media.title?.english || media.title?.userPreferred || "");
-      const cachedSeason = cached.title ? extractSeason(cached.title) : null;
-      const seasonMatches = cachedSeason === null || cachedSeason === mediaSeason;
-
-      // Invalidation guard: if media is Steel Ball Run, cached slug CANNOT be stone-ocean!
-      const lowMedia = (media.title?.romaji || media.title?.english || "").toLowerCase();
-      const lowSlug = (cached.slug || "").toLowerCase();
-      const isSbrConflict = lowMedia.includes("steel ball run") && lowSlug.includes("stone-ocean");
-
-      if (!isSbrConflict && seasonMatches && (cached.dub === undefined || (cached.dub === 1) === isDubPref || cached.hasAlternativeDub === false)) {
-        return `/anime/${cached.slug}/ep-${targetEp}`;
-      } else if (isSbrConflict) {
-        delete map[media.id];
-        Storage.set("al_as_map", map);
-      }
-    }
-
-    const candidates = generateSearchCandidates(media);
-
-    for (const query of candidates) {
-      try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
-        if (!res.ok) continue;
-
-        const data = await res.json();
-        const results = data?.results || [];
-        if (!results.length) continue;
-
-        // Extract anilist_id from poster filename (AnimeSaturn convention: /bx190327-...)
-        results.forEach((r) => {
-          if (!r.anilist_id && r.poster) {
-            const m = r.poster.match(/\/bx?(\d+)[-_.]/i);
-            if (m && m[1]) r.anilist_id = parseInt(m[1], 10);
-          }
-        });
-
-        // Score and rank results to guarantee season and dub accuracy
-        const scored = results
-          .map((r) => ({ result: r, score: scoreSearchResult(r, media, isDubPref) }))
-          .sort((a, b) => b.score - a.score);
-
-        const best = scored[0];
-        // Only accept candidate if top score is positive and confident
-        if (best && best.score >= 50 && best.result?.url) {
-          const chosen = best.result;
-          const slug = chosen.url.replace(/^\/anime\//, "").replace(/\/$/, "");
-          const isDub = chosen.title?.includes("(ITA)") || chosen.url?.includes("-ita-") ? 1 : 0;
-
-          map[media.id] = {
-            slug,
-            dub: isDub,
-            hasAlternativeDub: results.length > 1,
-            title: chosen.title,
-            malId: media.idMal || undefined,
-            updatedAt: Date.now()
-          };
-          Storage.set("al_as_map", map);
-
-          return `/anime/${slug}/ep-${targetEp}`;
-        }
-      } catch (_) {}
-    }
-
-    return null;
+    return resolveSaturnUrl(media, targetEp, location.origin);
   }
 }

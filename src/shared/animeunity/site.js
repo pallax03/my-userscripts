@@ -47,9 +47,6 @@ export function getCurrentEpisode(
   const hasPlayer = typeof document !== "undefined" && Boolean(document.querySelector("iframe[src*='vixcloud'], iframe[src*='embed']"));
   if (!match && !hasPlayer) return 0;
 
-  const epNum = parseInt(page?.props?.episode?.number, 10);
-  if (epNum > 0) return epNum;
-
   // Fallback: match videoId from URL and look up in loadedEpisodes
   if (match) {
     const videoId = parseInt(match[1], 10);
@@ -61,6 +58,9 @@ export function getCurrentEpisode(
       }
     }
   }
+  const epNum = parseInt(page?.props?.episode?.number, 10);
+  if (epNum > 0) return epNum;
+
   return 0;
 }
 
@@ -99,7 +99,7 @@ const loadMap = () => {
 export async function resolveAnimeUnityAnime(media) {
   if (!media?.id) return null;
   const map = loadMap();
-  if (map[media.id]?.id) return map[media.id];
+  if (map[media.id]?.verified && map[media.id]?.id) return map[media.id];
 
   for (const query of generateSearchCandidates(media)) {
     const records = (await getJson(`/api/search?q=${encodeURIComponent(query)}`).catch(() => null))?.data || [];
@@ -116,7 +116,7 @@ export async function resolveAnimeUnityAnime(media) {
     if (!chosen && ranked[0]?.score >= 50) chosen = ranked[0].r;
 
     if (chosen) {
-      const hit = { id: chosen.id, slug: chosen.slug, title: chosen.title, matchingQuery: query };
+      const hit = { verified:true, id: chosen.id, slug: chosen.slug, title: chosen.title, matchingQuery: query };
       map[media.id] = hit;
       Storage.set("al_au_map", map);
       return hit;
@@ -133,5 +133,5 @@ export async function getEpisodeUrl({ id, slug }, ep = 1) {
   const videos = data?.episodes?.find((e) => parseInt(e.number, 10) === startEp)?.videos?.filter((v) => !v.is_hidden) || [];
   const audio = AUDIO[Storage.get("al_pref_language")] || AUDIO.sub;
   const video = videos.find((v) => v.language === audio) || videos[0];
-  return video ? `${base}/${video.id}` : base;
+  return video ? `${base}/${video.id}` : null;
 }

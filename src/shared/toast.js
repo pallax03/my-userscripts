@@ -2,11 +2,13 @@ export function showToast(text, isAlert = false, duration = 2200) {
   if (!text) return;
   const dock = document.getElementById("al-dock");
   if (dock) {
-    let banner = document.getElementById("al-dock-banner");
+    const root = dock.shadowRoot || dock;
+    let banner = root.getElementById("al-dock-banner");
     if (!banner) {
       banner = document.createElement("div");
       banner.id = "al-dock-banner";
-      dock.appendChild(banner);
+      banner.setAttribute("role", isAlert ? "alert" : "status");
+      root.prepend(banner);
     }
     if (dock.__bannerTimer) clearTimeout(dock.__bannerTimer);
     banner.className = `al-dock-banner ${isAlert ? "is-alert" : ""}`;

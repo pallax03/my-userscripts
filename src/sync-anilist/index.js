@@ -1,35 +1,38 @@
+import { refreshDirectory } from "./providers/cross-site.js";
+import { directoryCache } from "../shared/provider-origins.js";
 import { getProvider } from "./providers/index.js";
 import "./styles.scss";
 import { Storage } from "../shared/storage.js";
 import { showToast } from "../shared/toast.js";
 import { Logger } from "../shared/logger.js";
 import { AniListAPI } from "../shared/anilist/api.js";
-import { handleOAuthRedirect, handleUrlToken, getTodayDate, openTokenModal } from "../shared/anilist/auth.js";
+import { setupPage, migrateAuth, getTodayDate, openTokenModal } from "../shared/anilist/auth.js";
 import { cleanTitle, extractSeason } from "./providers/base.js";
 
 import { Settings } from "./settings.js";
 import { Resume, resolveResumeAction, isResumeEligibleEpisode } from "./resume.js";
-import { shouldAutoTrack, isEpisodeFinished, computeProgressUpdate } from "./domain/tracking.js";
+import { watchDecision, episodeDecision, validResume, isEpisodeFinished, computeProgressUpdate } from "./domain/tracking.js";
 import { renderNav } from "./components/nav.js";
 import { renderActions } from "./components/actions.js";
 import { renderWatchingShelf } from "./components/watching-shelf.js";
 import { Buddy, computeBuddySyncState } from "./buddy.js";
-import { iconHtml, Play } from "../shared/icons.js";
-import { checkSkipIntro, initSkipIntroTop, renderAutoSkipButton } from "./components/skip-intro.js";
+import { dockRoot, slot } from "./slots.js";
+import { createModal } from "../shared/modal.js";
+import { resetSkipPage, checkSkipIntro, initSkipIntroTop, renderAutoSkipButton } from "./components/skip-intro.js";
 import { initPlayer } from "./player.js";
-import { renderCrossSwitch } from "./components/cross-switch.js";
+import { openAlternate, renderCrossSwitch } from "./components/cross-switch.js";
 
 let provider = null;
 let currentUser = null;
 let currentMedia = null;
-let currentTitle = "";
+
 let trackedProgress = -1;
 let lastActiveEp = 0;
 let isMediaLoading = false;
 
 let homeEntries = null;
 let homeFetching = false;
-let homeSyncNotifs = [];
+
 let currentBuddyData = null;
 
 const cancelledEps = new Set();
@@ -39,8 +42,55 @@ let mediaPath = "";
 let seekTimer;
 let seekFrame;
 let seekKey;
+let nativeVideo;
+let nativePath;
+let nativeSeekObserved = false;
 
-let savingNotes = null;
+let writeTail = Promise.resolve();
+function writeCurrent(change) {
+  const media = currentMedia;
+  const path = location.pathname;
+  const version = syncVersion;
+  const operation = writeTail.then(async () => {
+    if (isMediaLoading || !media || media !== currentMedia || path !== location.pathname || path !== mediaPath || version !== syncVersion) return false;
+    return change(media, media.mediaListEntry);
+  });
+  writeTail = operation.catch(err => Logger.warn("AniList write failed", err));
+  return operation;
+}
+
+function requestProgress(ep, automatic = false) {
+  const decision = episodeDecision({ progress: trackedProgress, activeEpisode: ep, status: currentMedia?.mediaListEntry?.status });
+  if (decision === "watched") return;
+  if (decision === "advance") return App.setProgress(ep);
+  const key = "al_jump_" + getResumeKey(ep);
+  if (automatic && sessionStorage.getItem(key)) return;
+  sessionStorage.setItem(key, "1");
+  const prompt = slot("prompt");
+  const media = currentMedia;
+  const path = location.pathname;
+  const progress = trackedProgress;
+  prompt.innerHTML = '<span></span> <button>Cancel</button> <button class="primary">Confirm</button>';
+  prompt.querySelector("span").textContent = `Update AniList from ${Math.max(0,progress)} to ${ep}?`;
+  const [cancel, confirm] = prompt.querySelectorAll("button");
+  cancel.onclick = () => prompt.replaceChildren();
+  confirm.onclick = () => {
+    prompt.replaceChildren();
+    if (media === currentMedia && path === location.pathname && progress === trackedProgress) App.setProgress(ep, "confirmed");
+  };
+}
+
+async function openEpisode(media, episode) {
+  if (!episode) return;
+  const path = location.pathname;
+  try {
+    const url = await provider.resolveTargetUrl(media, episode);
+    if (path !== location.pathname) return;
+    const title = encodeURIComponent(media.title?.english || media.title?.romaji || "");
+    location.href = url || (provider.name === "AnimeUnity" ? "/archivio?title=" : "/filter?key=") + title;
+  } catch { showToast("Episode unavailable", true); }
+}
+
 let lastNotesSyncTime = 0;
 let lastSyncedResumeTime = 0;
 
@@ -52,6 +102,11 @@ let lastPlayerWindow = null;
 let playerPath = "";
 let lastSyncedMediaId = null;
 let resumeLoadingToastKey = null;
+
+function bestResume(media) {
+  const episode = (media?.mediaListEntry?.progress || 0) + 1;
+  return [Resume.extract(media?.mediaListEntry?.notes),Resume.getLocal(media?.id)].filter(r => validResume(r,episode)).sort((a,b)=>b.time-a.time)[0];
+}
 
 function getResumeKey(activeEp) {
   const ep = activeEp || provider?.getActiveEpisode?.() || 1;
@@ -111,46 +166,50 @@ function dispatchResumeSeek(targetWindow = null) {
   const payload = { type: "AL_RESUME_SEEK", target: pendingResumeTarget };
   const win = targetWindow || lastPlayerWindow;
 
-  if (!win || (seekKey === getResumeKey(activeEp) && seekFrame === win)) return;
+  const video = !win && nativePath === location.pathname ? nativeVideo : null;
+  const target = win || video;
+  const key = getResumeKey(activeEp);
+  if (!target || (video && (!video.isConnected || nativeSeekObserved || !(video.duration > 0)))) return;
+  if (seekKey === key && seekFrame === target) return;
   clearTimeout(seekTimer);
-  seekFrame = win;
-  seekKey = getResumeKey(activeEp);
+  seekFrame = target;
+  seekKey = key;
   seekTimer = setTimeout(() => {
-    if (pendingResumeTarget !== payload.target || provider?.getActiveEpisode() !== activeEp || lastObservedCurrentTime > 5 || win !== lastPlayerWindow) return;
-    try {
+    if (pendingResumeTarget !== payload.target || provider?.getActiveEpisode() !== activeEp ||
+        key !== getResumeKey(activeEp) || lastObservedCurrentTime > 5 || win !== lastPlayerWindow) return;
+    if (win) {
       win.postMessage(payload, "*");
-    } catch (_) {}
+    } else if (video.isConnected && nativePath === location.pathname && !nativeSeekObserved &&
+        video.currentTime <= 5 && validResume({ep:activeEp,time:payload.target,duration:video.duration},activeEp)) {
+      video.currentTime = payload.target;
+      resumedEpKey = key;
+      pendingResumeTarget = null;
+      pendingResumeEp = null;
+      App.render();
+    }
   }, 1000);
 }
 
-async function syncResumeToNotes(mediaId, ep, currentTime, duration) {
-  if (!currentMedia?.mediaListEntry) return;
-  const curNotes = currentMedia.mediaListEntry.notes || "";
-  const updated = Resume.apply(curNotes, { ep, time: currentTime, duration });
-  if (updated === curNotes) return;
-
-  const entry = currentMedia.mediaListEntry;
-  if (savingNotes === entry) return;
-  savingNotes = entry;
-  try {
-    const result = await AniListAPI.saveEntry({ mediaId, notes: updated });
-    if (result?.SaveMediaListEntry && (entry.notes || "") === curNotes) entry.notes = updated;
-  } finally {
-    if (savingNotes === entry) savingNotes = null;
-  }
+function syncResumeToNotes(mediaId, ep, time, duration) {
+  return writeCurrent(async (media, entry) => {
+    if (!entry || media.id !== mediaId || cancelledEps.has(ep) || !isEpisodeEligibleForResume(ep) || entry.status === "COMPLETED") return;
+    const notes = Resume.apply(entry.notes, {ep,time,duration});
+    if (notes === entry.notes) return;
+    const result = await AniListAPI.saveEntry({mediaId,notes});
+    if (result?.SaveMediaListEntry) entry.notes = notes;
+  });
 }
 
 function handlePlaybackState({ currentTime, duration, isPaused, isEnded }) {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime) || currentTime < 0 || currentTime > duration) return;
   lastObservedCurrentTime = typeof currentTime === "number" ? currentTime : 0;
-  if (mediaPath !== location.pathname || !currentMedia || isHome() || !provider?.isWatchPage?.()) return;
+  if (isMediaLoading || mediaPath !== location.pathname || !currentMedia || isHome() || !provider?.isWatchPage?.()) return;
   const activeEp = provider?.getActiveEpisode?.() || 1;
   if (activeEp !== lastActiveEp) return;
   const percent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const isEligible = isEpisodeEligibleForResume(activeEp);
 
-  const threshold = 85;
-  const finished = isEpisodeFinished({ currentTime, duration, percent, isEnded, threshold });
+  const finished = isEpisodeFinished({ currentTime, duration, isEnded });
   const alreadyTrackedOrCancelled = cancelledEps.has(activeEp) || !isEligible;
 
   // Respect playback already restored by the site.
@@ -160,11 +219,11 @@ function handlePlaybackState({ currentTime, duration, isPaused, isEnded }) {
   }
 
   // 1. Fast local cache update (strictly ONLY for eligible, unfinished episodes)
-  if (!alreadyTrackedOrCancelled && !finished && currentTime > 5) {
+  if (!alreadyTrackedOrCancelled && currentMedia.mediaListEntry?.status !== "COMPLETED" && !finished && currentTime > 5) {
     Resume.setLocal(currentMedia.id, {
       ep: activeEp,
-      time: Math.round(currentTime),
-      duration: Math.round(duration),
+      time: currentTime,
+      duration,
       percent: Math.round(percent)
     });
   }
@@ -179,23 +238,15 @@ function handlePlaybackState({ currentTime, duration, isPaused, isEnded }) {
   }
 
   // 3. Trigger: Video Completion (>= 85% or ended) via pure domain rule
-  if (
-    shouldAutoTrack({
-      activeEp,
-      trackedProgress,
-      status: entryStatus,
-      currentTime,
-      duration,
-      percent,
-      isEnded,
-      threshold,
-
-      isCancelled: cancelledEps.has(activeEp)
-    })
-  ) {
-    cancelledEps.add(activeEp);
-    if (currentUser?.id) App.setProgress(activeEp);
-    else cancelledEps.delete(activeEp);
+  if (finished && currentUser?.id && !cancelledEps.has(activeEp)) {
+    const decision = episodeDecision({progress:trackedProgress, activeEpisode:activeEp, status:entryStatus});
+    if (decision === "advance") {
+      cancelledEps.add(activeEp);
+      const media = currentMedia;
+      requestProgress(activeEp, true)?.then(saved => {
+        if (!saved && currentMedia === media) cancelledEps.delete(activeEp);
+      });
+    } else if (decision === "confirm") requestProgress(activeEp, true);
     return;
   }
 
@@ -244,7 +295,7 @@ async function findMediaByTitle(title, expectedTotalEp = null) {
   const targetSeason = extractSeason(title);
 
   // Use candidate Page search for season & format filtering
-  const searchRes = (await AniListAPI.searchMedia(cleaned)) || (cleaned !== title ? await AniListAPI.searchMedia(title) : null);
+  const searchRes = await AniListAPI.searchMedia(cleaned || title);
   const candidates = searchRes?.Page?.media || [];
 
   if (candidates.length > 0) {
@@ -284,10 +335,7 @@ async function findMediaByTitle(title, expectedTotalEp = null) {
     return candidates[0];
   }
 
-  // Fallback to single getMedia query
-  let res = await AniListAPI.getMedia(cleaned);
-  if (!res?.Media && cleaned !== title) res = await AniListAPI.getMedia(title);
-  return res?.Media || null;
+  return null;
 }
 
 function injectHomeShelf(shelfElement) {
@@ -300,85 +348,8 @@ function injectHomeShelf(shelfElement) {
   const anchor = provider?.getShelfAnchor?.();
   if (!anchor || !anchor.element) return;
 
-  const shelfRow = document.createElement("div");
-  shelfRow.className = "row al-home-shelf-row";
-  const shelfCol = document.createElement("div");
-  shelfCol.className = "col-12";
-  shelfCol.appendChild(shelfElement);
-  shelfRow.appendChild(shelfCol);
-
-  if (anchor.position === "after") {
-    anchor.element.after(shelfRow);
-  } else if (anchor.position === "before") {
-    anchor.element.before(shelfRow);
-  } else if (anchor.position === "prepend") {
-    anchor.element.prepend(shelfRow);
-  } else {
-    anchor.element.appendChild(shelfRow);
-  }
-}
-
-async function computeHomeSyncNotifs() {
-  if (!homeEntries || !homeEntries.length) {
-    homeSyncNotifs = [];
-    return;
-  }
-
-  const buddyMap = new Map();
-  homeEntries.forEach((entry) => {
-    const buddy = Buddy.extract(entry.notes);
-    if (buddy) {
-      if (!buddyMap.has(buddy)) buddyMap.set(buddy, []);
-      buddyMap.get(buddy).push(entry);
-    }
-  });
-
-  if (!buddyMap.size) {
-    homeSyncNotifs = [];
-    return;
-  }
-
-  const notifs = [];
-  for (const [buddyName, entries] of buddyMap.entries()) {
-    const buddyCol = await Buddy.getBuddyCollection(buddyName);
-    for (const entry of entries) {
-      const buddyEntry = buddyCol.get(entry.mediaId);
-      const myProgress = entry.progress || 0;
-      const buddyProgress = buddyEntry?.progress || 0;
-      const isBuddyCompleted = buddyEntry?.status === "COMPLETED" || (buddyEntry?.media?.episodes && buddyProgress >= buddyEntry.media.episodes);
-      const buddyResume = Resume.extract(buddyEntry?.notes);
-      const myResume = Resume.extract(entry.notes) || Resume.getLocal(entry.mediaId);
-      const syncState = computeBuddySyncState({
-        myProgress,
-        myStatus: entry.status,
-        myResume,
-        buddyProgress,
-        buddyStatus: buddyEntry?.status,
-        buddyIsCompleted: !!isBuddyCompleted,
-        buddyResume
-      });
-      const media = entry.media || {};
-      const title = media.title?.english || media.title?.romaji || "Untitled";
-
-      notifs.push({
-        mediaId: entry.mediaId,
-        buddy: buddyName,
-        avatar: Buddy.getAvatar(buddyName) || "https://anilist.co/img/icons/icon.svg",
-        buddyEp: buddyProgress,
-        myEp: myProgress,
-        isAhead: syncState.isEpAhead,
-        isBuddyCompleted: !!isBuddyCompleted,
-        buddyResume,
-        resumeToApply: syncState.resumeToApply,
-        canSyncResume: syncState.canSyncResume,
-        syncKind: syncState.syncKind,
-        canSync: syncState.canSync,
-        title
-      });
-    }
-  }
-
-  homeSyncNotifs = notifs;
+  const position = { after:"after", before:"before", prepend:"prepend", append:"append" };
+  anchor.element[position[anchor.position] || "append"](shelfElement);
 }
 
 async function loadHomeWatching() {
@@ -387,22 +358,24 @@ async function loadHomeWatching() {
 
   if (!currentUser?.id) {
     homeEntries = [];
-    homeSyncNotifs = [];
+
     homeFetching = false;
     renderHome();
     return;
   }
 
   try {
-    const data = await AniListAPI.getUserWatching(currentUser.id);
+    const user = currentUser;
+    const data = await AniListAPI.getUserWatching(user.id);
+    if (user.id !== currentUser?.id) return;
     const lists = data?.MediaListCollection?.lists || [];
     homeEntries = lists.flatMap((l) => l.entries || []);
     homeEntries.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    await computeHomeSyncNotifs();
+
   } catch (err) {
     Logger.warn("Error loading watching collection:", err);
     homeEntries = [];
-    homeSyncNotifs = [];
+
   } finally {
     homeFetching = false;
     renderHome();
@@ -418,101 +391,12 @@ const openAuth = () => openTokenModal(async () => {
 function renderHome() {
   if (!isHome()) {
     const existing = document.getElementById("al-home-continue-watching");
-    if (existing) existing.closest(".al-home-shelf-row")?.remove() || existing.remove();
+    existing?.remove();
     return;
   }
 
-  if (homeEntries === null && homeFetching) {
-    if (!document.getElementById("al-home-continue-watching")) {
-      const skeleton = document.createElement("div");
-      skeleton.id = "al-home-continue-watching";
-      skeleton.className = "al-home-shelf";
-      skeleton.innerHTML = `
-        <div class="al-shelf-header">
-          <div class="al-shelf-title-wrap">
-            <div class="al-shelf-icon">${iconHtml(Play, { width: 15, height: 15 })}</div>
-            <h2 class="al-shelf-title">CONTINUE WATCHING</h2>
-          </div>
-        </div>
-        <div class="al-shelf-carousel-wrap">
-          <div class="al-shelf-track">
-            <div class="al-shelf-skeleton"></div>
-            <div class="al-shelf-skeleton"></div>
-            <div class="al-shelf-skeleton"></div>
-            <div class="al-shelf-skeleton"></div>
-          </div>
-        </div>
-      `;
-      injectHomeShelf(skeleton);
-    }
-    return;
-  }
-
-  const shelf = renderWatchingShelf({
-    entries: homeEntries || [],
-    viewer: currentUser,
-    syncNotifs: homeSyncNotifs,
-    onLogin: openAuth,
-    onRefresh: () => loadHomeWatching(),
-    onSyncEntry: async (mediaId, ep, isCompleted = false, buddyResume = null, syncKind = "episode") => {
-      if (syncKind === "resume" && buddyResume) {
-        await App.syncBuddyResume(mediaId, buddyResume);
-        return;
-      }
-      await App.setProgress(ep, mediaId, isCompleted ? "COMPLETED" : null, { buddyResume });
-    },
-    onClearResume: async (entry) => {
-      const mediaId = entry?.media?.id;
-      if (!mediaId) return;
-      Resume.clearLocal(mediaId);
-      sessionStorage.removeItem("al_resume_time");
-      if (entry.notes && entry.notes.includes("[resume:")) {
-        const cleared = Resume.clear(entry.notes);
-        await AniListAPI.saveEntry({ mediaId, notes: cleared });
-      }
-      showToast("Resume cleared");
-      await loadHomeWatching();
-    },
-    onAdjustProgress: async (mediaId, targetEp) => {
-      if (!mediaId) return;
-      await App.setProgress(Math.max(0, targetEp), mediaId);
-    },
-    onRemoveEntry: async (entry) => {
-      if (!entry?.id) return;
-      if (confirm("Remove this anime from your AniList?") && (await AniListAPI.deleteEntry(entry.id))) {
-        showToast("Anime removed");
-        await loadHomeWatching();
-      }
-    },
-    onStatusChange: async (entry, status) => {
-      if (!entry?.media?.id || !status) return;
-      const params = { mediaId: entry.media.id, status };
-      if (status === "COMPLETED") {
-        if (!entry.completedAt?.year) params.completedAt = getTodayDate();
-        if (!entry.startedAt?.year) params.startedAt = getTodayDate();
-        if (entry.status === "REPEATING") params.repeat = (entry.repeat || 0) + 1;
-      } else if ((status === "CURRENT" || status === "REPEATING") && !entry.startedAt?.year) {
-        params.startedAt = getTodayDate();
-      }
-      if (await AniListAPI.saveEntry(params)) {
-        showToast(`Status: ${AniListAPI.statuses[status] || status}`);
-        await loadHomeWatching();
-      }
-    },
-    onBuddyChange: async (entry, newBuddy) => {
-      if (!entry?.media?.id) return;
-      const updatedNotes = Buddy.apply(entry.notes || "", newBuddy);
-      const res = await AniListAPI.saveEntry({
-        mediaId: entry.media.id,
-        notes: updatedNotes
-      });
-      if (res?.SaveMediaListEntry) {
-        if (newBuddy) Settings.set("defaultBuddy", newBuddy);
-        showToast(newBuddy ? `Sync Together set: ${newBuddy}` : "Sync Together removed");
-        await loadHomeWatching();
-      }
-    }
-  });
+  if (homeEntries === null && homeFetching) return;
+  const shelf = renderWatchingShelf({entries:homeEntries || [], viewer:currentUser, onLogin:openAuth, onWatch:openEpisode, alternateName:provider.name === "AnimeUnity" ? "AnimeSaturn" : "AnimeUnity", onAlternate:(media, ep) => openAlternate(media, ep, provider)});
   injectHomeShelf(shelf);
 }
 
@@ -541,7 +425,7 @@ export const App = {
     currentUser = null;
     currentMedia = null;
     homeEntries = null;
-    homeSyncNotifs = [];
+
     currentBuddyData = null;
     trackedProgress = -1;
     lastActiveEp = 0;
@@ -550,86 +434,30 @@ export const App = {
     showToast("Disconnected from AniList");
   },
 
-  async setProgress(newProgress, targetMediaId = null, overrideStatus = null, { buddyResume = null } = {}) {
-    const id = targetMediaId || currentMedia?.id;
-    if (!id) return;
-    const isSinglePage = !targetMediaId && currentMedia;
-    const homeEntry = targetMediaId ? homeEntries?.find((e) => e.mediaId === targetMediaId || e.media?.id === targetMediaId) : null;
-    const entry = isSinglePage ? currentMedia.mediaListEntry : (homeEntry || null);
-    const totalEp = isSinglePage ? currentMedia.episodes : (homeEntry?.media?.episodes || 0);
-
-    const { params, isCompleted, isRewatching, isReset } = computeProgressUpdate({
-      mediaId: id,
-      newProgress,
-      totalEp,
-      entry,
-      overrideStatus,
-      today: getTodayDate()
+  setProgress(newProgress, intent = "advance", {buddyResume, overrideStatus} = {}) {
+    return writeCurrent(async (media, entry) => {
+      const update = computeProgressUpdate({mediaId:media.id, newProgress, totalEp:media.episodes,
+        entry, intent, overrideStatus, today:getTodayDate()});
+      if (!update) return false;
+      const {params} = update;
+      if (validResume(buddyResume,newProgress + 1)) params.notes = Resume.apply(entry?.notes,buddyResume);
+      else if (entry?.notes?.includes("[resume:")) params.notes = Resume.clear(entry.notes);
+      const result = await AniListAPI.saveEntry(params);
+      if (!result?.SaveMediaListEntry) return false;
+      media.mediaListEntry = {...entry,...params,...result.SaveMediaListEntry};
+      if (validResume(buddyResume,newProgress + 1)) Resume.setLocal(media.id,buddyResume);
+      else if (intent !== "plan") Resume.clearLocal(media.id);
+      if (media === currentMedia && location.pathname === mediaPath) {
+        trackedProgress = media.mediaListEntry.progress;
+        if (intent === "rewatch") cancelledEps.clear();
+        if (intent === "correct") cancelledEps.add(lastActiveEp);
+        pendingResumeTarget = null;
+        slot("prompt").replaceChildren();
+        App.render();
+      }
+      showToast(intent === "plan" ? "Added to list" : intent === "rewatch" ? "Rewatch started" : `Episode ${newProgress} saved`);
+      return true;
     });
-    const targetStatus = params.status;
-
-    if (buddyResume && typeof buddyResume.time === "number" && buddyResume.time > 10) {
-      const appliedNotes = Resume.apply(entry?.notes || "", buddyResume);
-      params.notes = appliedNotes;
-    } else {
-      if (entry?.notes && entry.notes.includes("[resume:")) {
-        const cleared = Resume.clear(entry.notes);
-        params.notes = cleared;
-      }
-
-    }
-
-    const res = await AniListAPI.saveEntry(params);
-    if (!res?.SaveMediaListEntry && currentMedia?.id === id) cancelledEps.delete(newProgress);
-    if (res?.SaveMediaListEntry) {
-      if (buddyResume) Resume.setLocal(id, buddyResume);
-      else Resume.clearLocal(id);
-      const isRewind = trackedProgress > 0 && newProgress < trackedProgress;
-      const toastMsg = isReset
-        ? `Progress reset to Ep. 0 (${AniListAPI.statuses[targetStatus] || targetStatus})`
-        : isRewind
-          ? `↺ Rewound to Ep. ${newProgress}`
-          : isCompleted
-            ? (isRewatching ? `🎉 Rewatch completed (${(entry?.repeat || 0) + 1}×)!` : "🎉 Completed on AniList!")
-            : `Episode ${newProgress} saved`;
-      showToast(toastMsg);
-      if (isSinglePage) {
-        if (currentMedia?.id === id) {
-          currentMedia.mediaListEntry = { ...entry, ...res.SaveMediaListEntry };
-          trackedProgress = res.SaveMediaListEntry.progress;
-          App.render();
-        }
-      } else {
-        await loadHomeWatching();
-      }
-    }
-  },
-
-  async syncBuddyResume(mediaId, buddyResume) {
-    if (!mediaId || !buddyResume) return;
-    const isSinglePage = currentMedia?.id === mediaId;
-    const homeEntry = homeEntries?.find((e) => e.mediaId === mediaId || e.media?.id === mediaId) || null;
-    const entry = isSinglePage ? currentMedia?.mediaListEntry : homeEntry;
-    const updatedNotes = Resume.apply(entry?.notes || "", buddyResume);
-
-    Resume.setLocal(mediaId, buddyResume);
-    const res = await AniListAPI.saveEntry({ mediaId, notes: updatedNotes });
-    if (res?.SaveMediaListEntry) {
-      if (entry) entry.notes = updatedNotes;
-      showToast(`↺ Synced resume to Ep. ${buddyResume.ep} (${Resume.formatTime(buddyResume.time)})`);
-      if (isHome()) {
-        await loadHomeWatching();
-      } else {
-        const activeEp = provider?.getActiveEpisode?.() || 0;
-        if (provider?.isWatchPage?.() && activeEp === buddyResume.ep) {
-          resumedEpKey = null;
-          pendingResumeTarget = buddyResume.time;
-          pendingResumeEp = buddyResume.ep;
-          dispatchResumeSeek();
-        }
-        await App.sync();
-      }
-    }
   },
 
   render() {
@@ -640,96 +468,92 @@ export const App = {
     renderNav(currentUser, {
       onLogin: openAuth,
       onLogout: () => App.logout(),
-      onChangeToken: openAuth
+
     }, provider);
 
-    if (isHome()) {
-      const actionsSlot = document.getElementById("al-slot-actions");
-      if (actionsSlot) actionsSlot.style.display = "none";
-      const switchSlot = document.getElementById("al-slot-switch");
-      if (switchSlot) switchSlot.style.display = "none";
-      const skipSlot = document.getElementById("al-slot-skip");
-      if (skipSlot) skipSlot.style.display = "none";
-      const navSlot = document.getElementById("al-slot-nav");
-      if (navSlot) navSlot.style.display = "";
+    if (!provider?.isAnimePage() && !provider?.isWatchPage()) {
+      dockRoot().getElementById("al-dock-row").append(slot("nav"));
+      slot("actions").replaceChildren();
+      for (const name of ["skip","switch","now","prompt"]) slot(name).replaceChildren();
       renderHome();
       return;
     }
 
-    const actionsSlot = document.getElementById("al-slot-actions");
-    if (actionsSlot) actionsSlot.style.display = "";
-    const switchSlot = document.getElementById("al-slot-switch");
-    if (switchSlot) switchSlot.style.display = "";
-    const skipSlot = document.getElementById("al-slot-skip");
-    if (skipSlot) skipSlot.style.display = isWatch ? "" : "none";
-    if (isWatch) renderAutoSkipButton(provider);
-    const navSlot = document.getElementById("al-slot-nav");
-    if (navSlot) navSlot.style.display = "none";
-
     renderActions(currentMedia, hasToken, {
       onConnect: openAuth,
-      onAdd: () => App.setProgress(activeEp || 1),
-      onResetProgress: () => App.setProgress(0),
-      onBuddySync: async ({ ep, isCompleted = false, buddyResume = null, syncKind = "episode" } = {}) => {
-        if (syncKind === "resume" && buddyResume && currentMedia?.id) {
-          await App.syncBuddyResume(currentMedia.id, buddyResume);
-          return;
-        }
-        await App.setProgress(ep, null, isCompleted ? "COMPLETED" : null, { buddyResume });
+      onAdd: () => App.setProgress(0,"plan"),
+      onWatch: ep => openEpisode(currentMedia,ep),
+      onRewatch: () => {
+        const media = currentMedia;
+        const progress = trackedProgress;
+        createModal({title:"Start rewatch?",body:`AniList progress ${progress} → 0`,actions:[
+          {label:"Cancel"}, {label:"Start rewatch",primary:true,onClick:({close})=>{
+            close();
+            if (media === currentMedia && trackedProgress === progress) App.setProgress(0,"rewatch");
+          }}
+        ]});
       },
-      onStatusChange: async (status) => {
-        const entry = currentMedia?.mediaListEntry;
-        const params = { mediaId: currentMedia.id, status };
-        if (status === "COMPLETED") {
-          if (!entry?.completedAt?.year) params.completedAt = getTodayDate();
-          if (!entry?.startedAt?.year) params.startedAt = getTodayDate();
-          if (entry?.status === "REPEATING") params.repeat = (entry.repeat || 0) + 1;
-        } else if ((status === "CURRENT" || status === "REPEATING") && !entry?.startedAt?.year) {
-          params.startedAt = getTodayDate();
-        }
-        if (await AniListAPI.saveEntry(params)) {
-          showToast(`Status: ${AniListAPI.statuses[status]}`);
-          App.sync();
-        }
-      },
-      onBuddyChange: async (newBuddy) => {
-        const curNotes = currentMedia?.mediaListEntry?.notes || "";
-        const updatedNotes = Buddy.apply(curNotes, newBuddy);
-        const res = await AniListAPI.saveEntry({
-          mediaId: currentMedia.id,
-          notes: updatedNotes
+      onBuddySync: ({ep,isCompleted,buddyResume,syncKind}) => {
+        if (syncKind !== "resume") return App.setProgress(ep,"buddy",{buddyResume,overrideStatus:isCompleted ? "COMPLETED" : null});
+        return writeCurrent(async (media,entry) => {
+          const state = computeBuddySyncState({myProgress:entry.progress,myStatus:entry.status,myResume:bestResume(media),buddyProgress:ep,buddyResume});
+          if (!state.canSyncResume) return;
+          const notes = Resume.apply(entry.notes,buddyResume);
+          const result = await AniListAPI.saveEntry({mediaId:media.id,notes});
+          if (!result?.SaveMediaListEntry) return;
+          Resume.setLocal(media.id,buddyResume);
+          entry.notes = notes;
+          if (media === currentMedia) { seekKey = null; prepareResumeTarget(true); dispatchResumeSeek(); App.render(); }
         });
-        if (res?.SaveMediaListEntry) {
-          if (currentMedia.mediaListEntry) currentMedia.mediaListEntry.notes = updatedNotes;
-          if (newBuddy) Settings.set("defaultBuddy", newBuddy);
-          showToast(newBuddy ? `Sync Together set: ${newBuddy}` : "Sync Together removed");
-          App.sync();
+      },
+      onStatusChange: status => writeCurrent(async (media,entry) => {
+        if (!Object.hasOwn(AniListAPI.statuses,status) || status === "REPEATING" || status === entry.status) return;
+        const params = {mediaId:media.id,status};
+        if (status === "COMPLETED") {
+          if (media.episodes) params.progress = Math.max(entry.progress,media.episodes);
+          if (!entry.completedAt?.year) params.completedAt = getTodayDate();
+          if (entry.status === "REPEATING") params.repeat = (entry.repeat || 0) + 1;
         }
+        if (["COMPLETED","CURRENT"].includes(status) && !entry.startedAt?.year) params.startedAt = getTodayDate();
+        const result = await AniListAPI.saveEntry(params);
+        if (!result?.SaveMediaListEntry) return;
+        Object.assign(entry,params,result.SaveMediaListEntry);
+        if (media === currentMedia) {trackedProgress = entry.progress; App.render();}
+      }),
+      onBuddyChange: newBuddy => writeCurrent(async (media,entry) => {
+        const notes = Buddy.apply(entry.notes,newBuddy);
+        const result = await AniListAPI.saveEntry({mediaId:media.id,notes});
+        if (!result?.SaveMediaListEntry) return false;
+        entry.notes = notes;
+        if (newBuddy) Settings.set("defaultBuddy",newBuddy);
+        if (media === currentMedia) void App.sync();
+        return true;
+      }),
+      onDelete: () => {
+        if (!confirm("Remove this anime from your AniList?")) return;
+        writeCurrent(async (media,entry) => {
+          if (!(await AniListAPI.deleteEntry(entry.id))?.DeleteMediaListEntry?.deleted) return;
+          media.mediaListEntry = null;
+          Resume.clearLocal(media.id);
+          if (media === currentMedia) { trackedProgress = -1; cancelledEps.add(activeEp); App.render(); }
+        });
       },
-      onDelete: async () => {
-        if (
-          confirm("Remove this anime from your AniList?") &&
-          (await AniListAPI.deleteEntry(currentMedia.mediaListEntry.id))
-        ) {
-          showToast("Anime removed");
-          App.sync();
-        }
-      },
-      onSave: (ep) => {
-
-        App.setProgress(ep);
-      },
-      onStepProgress: async (targetEp) => {
-
-        if (activeEp && targetEp < activeEp) cancelledEps.add(activeEp);
-        await App.setProgress(Math.max(0, targetEp));
+      onSave: ep => requestProgress(ep),
+      onStepProgress: ep => {
+        if (ep === trackedProgress) return;
+        const alreadyBlocked = cancelledEps.has(activeEp);
+        cancelledEps.add(activeEp);
+        const media = currentMedia;
+        App.setProgress(ep,"correct").then(saved => {
+          if (!saved && !alreadyBlocked && media === currentMedia) cancelledEps.delete(activeEp);
+        });
       }
     }, {
       isLoading: isMediaLoading,
       viewer: currentUser,
       defaultBuddy: Settings.get().defaultBuddy,
       buddyData: currentBuddyData,
-      myResume: Resume.extract(currentMedia?.mediaListEntry?.notes) || Resume.getLocal(currentMedia?.id),
+      myResume: bestResume(currentMedia),
       provider,
       activeEp,
       trackedProgress,
@@ -738,7 +562,7 @@ export const App = {
     });
 
     provider?.highlightEpisodes(trackedProgress);
-    renderCrossSwitch({ media: currentMedia, activeEp, provider });
+    renderCrossSwitch({ media: currentMedia, activeEp: activeEp || (currentMedia && watchDecision(currentMedia.mediaListEntry, currentMedia, bestResume(currentMedia)).episode), provider });
     if (isWatch && activeEp > 0) {
       renderAutoSkipButton(provider);
     }
@@ -747,7 +571,9 @@ export const App = {
   async sync() {
     const version = ++syncVersion;
     const path = location.pathname;
-    if (isHome()) return;
+    if (!provider?.isAnimePage() && !provider?.isWatchPage()) return;
+    await writeTail;
+    if (version !== syncVersion || path !== location.pathname) return;
 
     if (!Storage.get("anilist_token")) {
       currentMedia = null;
@@ -762,61 +588,20 @@ export const App = {
       App.render();
 
       const info = provider?.getAnimeInfo() || {};
-      let media = null;
-      if (info.anilistId) {
-        media = (await AniListAPI.getMediaById(info.anilistId))?.Media || null;
-      }
-      if (!media && info.malId) {
-        media = (await AniListAPI.getMediaByMalId(info.malId))?.Media || null;
-      }
-      if (!media && typeof provider?.fetchRemoteMetadata === "function") {
-        const remote = await provider.fetchRemoteMetadata();
-        if (remote?.anilistId) {
-          media = (await AniListAPI.getMediaById(remote.anilistId))?.Media || null;
-        } else if (remote?.malId) {
-          media = (await AniListAPI.getMediaByMalId(remote.malId))?.Media || null;
-        }
-      }
-      if (!media && info.romajiTitle) {
-        media = await findMediaByTitle(info.romajiTitle, info.totalEp);
-      }
-      if (!media && info.title) {
-        media = await findMediaByTitle(info.title, info.totalEp);
-      }
-      if (!media && currentTitle) {
-        media = await findMediaByTitle(currentTitle, info.totalEp);
-      }
+      const ids = !info.anilistId && !info.malId && provider.fetchRemoteMetadata
+        ? await provider.fetchRemoteMetadata() || info
+        : info;
+      let media;
+      if (ids.anilistId) media = (await AniListAPI.getMediaById(ids.anilistId))?.Media;
+      else if (ids.malId) media = (await AniListAPI.getMediaByMalId(ids.malId))?.Media;
+      else media = await findMediaByTitle(info.romajiTitle || info.title, info.totalEp);
 
       if (version !== syncVersion || path !== location.pathname) return;
       currentMedia = media;
       mediaPath = path;
-      // Auto-learn cache mapping for active provider
-      if (currentMedia?.id) {
-        if (provider?.name === "AnimeUnity") {
-          const match = window.location.pathname.match(/\/anime\/(\d+)(?:-([^/]+))?/i);
-          if (match && match[1]) {
-            const rawMap = Storage.get("al_au_map");
-            const map = (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) ? rawMap : {};
-            map[currentMedia.id] = {
-              id: parseInt(match[1], 10),
-              slug: match[2] || "",
-              updatedAt: Date.now()
-            };
-            Storage.set("al_au_map", map);
-          }
-        } else if (provider?.name === "AnimeSaturn") {
-          const match = window.location.pathname.match(/\/anime\/([^/]+)/i);
-          if (match && match[1]) {
-            const rawMap = Storage.get("al_as_map");
-            const map = (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) ? rawMap : {};
-            map[currentMedia.id] = {
-              slug: match[1],
-              malId: currentMedia.idMal || undefined,
-              updatedAt: Date.now()
-            };
-            Storage.set("al_as_map", map);
-          }
-        }
+      if (media) {
+        media.latestAired = info.totalEp;
+        provider.rememberMedia(media);
       }
 
       if (currentMedia?.id && currentMedia.id !== lastSyncedMediaId) {
@@ -865,25 +650,15 @@ export const App = {
         }
       } else if (!isHome() && provider?.isAnimePage?.() && currentMedia) {
         const urlEp = new URLSearchParams(window.location.search).get("ep");
-        const targetStr = urlEp || sessionStorage.getItem("al_target_ep");
-        const targetEp = targetStr ? parseInt(targetStr, 10) : 0;
-        if (targetEp > 0) {
-          sessionStorage.removeItem("al_target_ep");
+        const targetEp = Number(urlEp);
+        if (Number.isSafeInteger(targetEp) && targetEp > 0) {
+
           const targetUrl = await provider.resolveTargetUrl(currentMedia, targetEp);
-          if (targetUrl && targetUrl !== window.location.pathname) {
+          if (version === syncVersion && path === location.pathname && targetUrl && targetUrl !== window.location.pathname) {
             window.location.href = targetUrl;
             return;
           }
         }
-      }
-      if (!isHome() && currentMedia && !pendingResumeTarget) {
-        showToast(
-          trackedProgress >= 0
-            ? `✓ AniList: Ep. ${trackedProgress}/${currentMedia.episodes || "?"}`
-            : `✓ AniList: ${currentMedia.title?.english || currentMedia.title?.romaji || "Ready"}`,
-          false,
-          2000
-        );
       }
     } catch (err) {
       Logger.warn("Error during AniList sync:", err);
@@ -898,15 +673,10 @@ export const App = {
   init() {
     initSkipIntroTop();
     App.loadUser();
-    prepareResumeTarget();
 
     window.addEventListener("message", (e) => {
       if (["AL_PLAYBACK_STATE", "PLAYER_EVENT", "AL_RESUME_CONFIRMED"].includes(e.data?.type) && e.source !== window && e.source !== lastPlayerWindow) return;
-      if (e.data?.type === "AL_AUTH_SUCCESS" && e.data.token) {
-        Storage.set("anilist_token", e.data.token);
-        showToast("✓ AniList Connected!");
-        App.loadUser();
-      } else if (e.data?.type === "AL_PLAYBACK_STATE") {
+      if (e.data?.type === "AL_PLAYBACK_STATE") {
         handlePlaybackState(e.data);
       } else if (e.data?.type === "PLAYER_EVENT" && e.data?.data?.event === "playerstate") {
         const d = e.data.data;
@@ -941,7 +711,7 @@ export const App = {
         pendingResumeTarget = null;
         pendingResumeEp = null;
         sessionStorage.removeItem("al_resume_time");
-        sessionStorage.removeItem("al_target_ep");
+
         if (resumeTime) {
           showToast(`↺ Resumed Ep. ${activeEp} at ${Resume.formatTime(resumeTime)}`, false, 2500);
         }
@@ -950,10 +720,9 @@ export const App = {
     });
 
     const handlePageExit = () => {
-      if (currentMedia && currentUser?.id && currentMedia.mediaListEntry?.status !== "COMPLETED") {
+      if (mediaPath === location.pathname && currentMedia && currentUser?.id && currentMedia.mediaListEntry?.status !== "COMPLETED") {
         const local = Resume.getLocal(currentMedia.id);
 
-        const threshold = 85;
         if (
           local &&
           local.time > 15 &&
@@ -963,8 +732,6 @@ export const App = {
             currentTime: local.time,
             duration: local.duration,
             percent: local.percent,
-            threshold,
-
           })
         ) {
           syncResumeToNotes(currentMedia.id, local.ep, local.time, local.duration);
@@ -980,107 +747,88 @@ export const App = {
     window.addEventListener("beforeunload", handlePageExit);
     window.addEventListener("pagehide", handlePageExit);
 
-    Settings.subscribe(() => App.render());
-
-    document.addEventListener("click", (e) => {
-      if (!e.target.closest("#al-home-user-pill")) document.getElementById("al-home-user-pill")?.classList.remove("is-expanded");
-      if (!e.target.closest("#al-control-bar")) document.getElementById("al-dock-menu")?.classList.remove("show");
-
-      const epClick = e.target.closest(".episode-wrapper .episode-item, .ep-tile, a[href*='/ep-'], #video-bottom a.prev, #video-bottom a.next, .wt-btn");
-      if (epClick) {
-        setTimeout(() => {
-          const ep = provider?.getActiveEpisode?.();
-          if (ep) handleActiveEpisodeChange(ep);
-        }, 100);
-      }
-    });
-
-    let lastPath = window.location.pathname;
-
-    setInterval(() => {
-      if (window.location.pathname !== lastPath) {
-        lastPath = window.location.pathname;
-        if (isHome()) {
-          loadHomeWatching();
-        } else {
-          App.sync();
-        }
-      }
-
+    let lastPath;
+    function navigate() {
+      if (location.pathname === lastPath) return;
+      lastPath = location.pathname;
+      ++syncVersion;
+      currentMedia = null;
+      mediaPath = "";
+      trackedProgress = -1;
+      isMediaLoading = false;
+      clearTimeout(seekTimer);
+      resetSkipPage();
+      document.getElementById("al-dock")?.remove();
+      currentBuddyData = null;
+      pendingResumeTarget = null;
+      lastPlayerWindow = null;
+      lastActiveEp = 0;
+      slot("prompt").replaceChildren();
+      slot("now").replaceChildren();
       if (isHome()) {
-        if (currentUser?.id && homeEntries === null && !homeFetching) {
-          loadHomeWatching();
-        } else if (!document.getElementById("al-home-continue-watching")) {
-          renderHome();
-        }
+        ++syncVersion;
+        currentMedia = null;
+        App.render();
+        if (currentUser) loadHomeWatching();
       } else {
-        const shelf = document.getElementById("al-home-continue-watching");
-        if (shelf) shelf.closest(".al-home-shelf-row")?.remove() || shelf.remove();
-
-        const info = provider?.getAnimeInfo() || {};
-        if (info.title && info.title !== currentTitle) {
-          currentTitle = info.title;
-          App.sync();
-        }
-
-        const ep = provider?.getActiveEpisode?.();
-        if (ep && ep !== lastActiveEp) {
-          handleActiveEpisodeChange(ep);
-        }
-
-        provider?.highlightEpisodes(trackedProgress);
-        if (provider?.isWatchPage?.() && ep > 0) {
-          renderAutoSkipButton(provider);
-        }
+        document.getElementById("al-home-continue-watching")?.remove();
+        App.render();
+        App.sync();
       }
-
-      function monitorTopLevelVideo() {
-        const video = document.querySelector("video");
-        if (video && !video.__au_top_bound) {
-          video.__au_top_bound = true;
-          const broadcast = () => {
-            handlePlaybackState({
-              currentTime: video.currentTime || 0,
-              duration: video.duration || 0,
-              isPaused: video.paused,
-              isEnded: video.ended
-            });
-          };
-          video.addEventListener("pause", () => {
-            broadcast();
-            setTimeout(broadcast, 100);
-          });
-          video.addEventListener("seeked", broadcast);
-          video.addEventListener("timeupdate", broadcast);
-        }
-      }
-      monitorTopLevelVideo();
-
-      if (isHome()) {
-        const hasPill = document.getElementById("al-home-user-pill");
-        if (!hasPill) App.render();
-      } else {
-        const hasBar = document.getElementById("al-control-bar");
-        if (!hasBar) App.render();
-      }
-    }, 700);
+    }
+    function bindVideo() {
+      const video = document.querySelector("video");
+      if (!video || (video === nativeVideo && nativePath === location.pathname)) return;
+      nativeVideo = video;
+      nativePath = location.pathname;
+      nativeSeekObserved = false;
+      const path = location.pathname;
+      const broadcast = () => {
+        if (video === nativeVideo && video.isConnected && path === location.pathname)
+          handlePlaybackState({currentTime:video.currentTime,duration:video.duration,isPaused:video.paused,isEnded:video.ended});
+      };
+      video.addEventListener("seeking", () => {
+        if (video !== nativeVideo || path !== location.pathname) return;
+        nativeSeekObserved = true;
+        pendingResumeTarget = null;
+        resumedEpKey = getResumeKey(lastActiveEp);
+      });
+      video.addEventListener("loadedmetadata", () => {
+        if (video === nativeVideo && path === location.pathname) dispatchResumeSeek();
+      });
+      dispatchResumeSeek();
+      for (const event of ["pause","ended","timeupdate","seeked"]) video.addEventListener(event,broadcast);
+    }
+    window.addEventListener("popstate",navigate);
+    window.navigation?.addEventListener("currententrychange",navigate);
+    document.addEventListener("inertia:navigate",navigate);
+    new MutationObserver(records => {
+      navigate();
+      if (records.some(r => Array.from(r.addedNodes).some(n => n.nodeType === 1 && (n.matches("video") || n.querySelector("video"))))) bindVideo();
+      if (isHome() && !document.getElementById("al-home-continue-watching") && !homeFetching) renderHome();
+    }).observe(document.body,{childList:true,subtree:true});
+    setInterval(navigate,2000);
+    bindVideo();
+    navigate();
   }
 };
 
 const isPlayerFrame = window.self !== window.top || window.location.hostname.includes("vixcloud") || window.location.hostname.includes("saturncdn");
 
-if (handleOAuthRedirect()) {
-  // Handled AniList OAuth callback
+if (setupPage("sync")) {
+  // The setup page handles both userscripts.
 } else if (isPlayerFrame) {
   initPlayer();
 } else {
+  startProvider();
+}
+
+async function startProvider() {
+  const saturnHost = /^(?:www\.)?(?:animesaturn\.[a-z]+|animemars\.org)$/.test(location.hostname);
+  if (saturnHost && !directoryCache() && location.hostname !== "www.animesaturn.me") await refreshDirectory();
   provider = getProvider();
-  if (provider?.name === "AnimeUnity") {
-    Storage.set("al_au_base", window.location.origin);
-  } else if (provider?.name === "AnimeSaturn") {
-    Storage.set("al_as_base", window.location.origin);
-  }
-  currentUser = Buddy.getViewer();
-  handleUrlToken();
+  if (!provider) return;
+  migrateAuth();
+  currentUser = Storage.get("anilist_token") ? Buddy.getViewer() : null;
   App.init();
 }

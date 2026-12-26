@@ -91,7 +91,10 @@ export function scoreSearchResult(result, media, isDubPref = false) {
     if (m && m[1]) anilistId = parseInt(m[1], 10);
   }
 
-  if (anilistId && anilistId === media.id) {
+  if (anilistId && Number(anilistId) !== Number(media.id)) return -999;
+  const normalize = value => cleanTitle(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  if (!anilistId && !Object.values(media.title || {}).some(title => title && normalize(title) === normalize(rTitle))) return -999;
+  if (anilistId && Number(anilistId) === Number(media.id)) {
     score += 200;
   }
 
@@ -268,17 +271,7 @@ export class BaseProvider {
     return null;
   }
 
-  getNavAnchor() {
-    return null;
-  }
-
-  getActionsAnchor() {
-    return null;
-  }
-
-  getVideoBottomAnchor() {
-    return null;
-  }
+  rememberMedia() {}
 
   highlightEpisodes() {}
 

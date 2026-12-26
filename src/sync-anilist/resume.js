@@ -1,3 +1,4 @@
+import { nextEpisode, validResume } from "./domain/tracking.js";
 import { Storage } from "../shared/storage.js";
 
 /**
@@ -11,12 +12,12 @@ export const Resume = {
    */
   extract(notes) {
     if (!notes || typeof notes !== "string") return null;
-    const match = notes.match(/\[resume:ep=(\d+),t=(\d+),d=(\d+)\]/i);
+    const match = notes.match(/\[resume:ep=(\d+),t=(\d+(?:\.\d+)?),d=(\d+(?:\.\d+)?)\]/i);
     if (!match) return null;
 
     const ep = parseInt(match[1], 10);
-    const time = parseInt(match[2], 10);
-    const duration = parseInt(match[3], 10);
+    const time = Number(match[2]);
+    const duration = Number(match[3]);
     const percent = duration > 0 ? Math.min(100, Math.max(0, Math.round((time / duration) * 100))) : 0;
 
     return { ep, time, duration, percent };
@@ -33,7 +34,7 @@ export const Resume = {
    */
   apply(notes, { ep, time, duration }) {
     const clean = (notes || "").replace(/\s*\[resume:[^\]]+\]/gi, "").trim();
-    const tag = `[resume:ep=${Math.round(ep)},t=${Math.round(time)},d=${Math.round(duration)}]`;
+    const tag = `[resume:ep=${Math.round(ep)},t=${time},d=${duration}]`;
     return clean ? `${clean} ${tag}` : tag;
   },
 
@@ -115,19 +116,19 @@ export function isResumeEligibleEpisode({ trackedProgress, activeEp }) {
   if (typeof trackedProgress !== "number" || typeof activeEp !== "number" || activeEp <= 0) {
     return false;
   }
-  const expectedNext = trackedProgress < 0 ? 1 : trackedProgress + 1;
+  const expectedNext = nextEpisode(trackedProgress);
   return activeEp === expectedNext;
 }
 
 export function resolveResumeAction({
   trackedProgress,
   activeEp,
-  status: _status = null,
+  status = null,
   currentTime = 0,
   localResume = null,
   anilistResume = null
 }) {
-  if (!isResumeEligibleEpisode({ trackedProgress, activeEp })) {
+  if (status === "COMPLETED" || !isResumeEligibleEpisode({ trackedProgress, activeEp })) {
     return { action: "none", reason: "ineligible_episode" };
   }
 
@@ -135,21 +136,8 @@ export function resolveResumeAction({
     return { action: "yield", reason: "already_playing" };
   }
 
-  const isValid = (r) => {
-    if (!r || typeof r !== "object") return false;
-    if (r.ep !== activeEp) return false;
-    if (typeof r.time !== "number" || r.time <= 10) return false;
-    const percent =
-      typeof r.percent === "number"
-        ? r.percent
-        : r.duration > 0
-          ? (r.time / r.duration) * 100
-          : 0;
-    return Number.isFinite(r.duration) && r.duration > 0 && r.time / r.duration < 0.85 && percent < 85;
-  };
-
-  const localValid = isValid(localResume);
-  const anilistValid = isValid(anilistResume);
+  const localValid = validResume(localResume, activeEp);
+  const anilistValid = validResume(anilistResume, activeEp);
 
   if (localValid && anilistValid) {
     const chosen = localResume.time >= anilistResume.time ? localResume : anilistResume;

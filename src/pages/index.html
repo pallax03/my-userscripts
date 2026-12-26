@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.anilist.co; connect-src https://graphql.anilist.co; base-uri 'none'; form-action 'none'">
+  <title>AniList userscripts · Setup</title>
+  <link rel="stylesheet" href="/my-userscripts/style.css">
+  <script type="module" src="/my-userscripts/setup.js"></script>
+</head>
+<body>
+  <header><b><span class="brand" aria-hidden="true">▶</span> AniList userscripts</b>
+    <select aria-label="Language"><option value="en">English</option><option value="it">Italiano</option></select>
+  </header>
+  <main>
+    <aside>
+      <ol></ol>
+      <svg viewBox="0 0 310 184" aria-hidden="true">
+        <circle cx="158" cy="104" r="73" fill="#ffce6c"/>
+        <g fill="#eafff8" stroke="#122d32" stroke-width="4" stroke-linejoin="round">
+          <rect x="76" y="52" width="158" height="100" rx="10" transform="rotate(-7 155 102)" fill="#53d8ac"/>
+          <rect x="87" y="39" width="158" height="100" rx="10" transform="rotate(6 166 89)"/>
+          <path d="M153 65l37 28-42 17z" fill="#122d32"/>
+          <path d="M60 18v34 M43 35h34 M266 121v26 M253 134h26 M264 27l16-15 M272 50l24-4" stroke-linecap="round"/>
+          <circle cx="223" cy="131" r="28" fill="#53d8ac"/>
+          <path d="M210 130l10 10 16-19" fill="none" stroke-width="6" stroke-linecap="round"/>
+        </g>
+      </svg>
+    </aside>
+    <section>
+      <small id="count"></small>
+      <h1 tabindex="-1">Setup</h1>
+      <p id="description"></p>
+      <div id="body"></div>
+      <p role="status"></p>
+      <nav><button id="back"></button><button id="next" class="primary"></button></nav>
+    </section>
+  </main>
+  <footer><a href="https://github.com/pallax03/my-userscripts">GitHub · v__VERSION__</a><button id="reset" hidden></button></footer>
+  <noscript>Enable JavaScript to connect AniList.</noscript>
+</body>
+</html>

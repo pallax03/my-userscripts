@@ -11,6 +11,7 @@ export const Storage = {
       }
     } catch (_) {}
 
+    if (k === "anilist_token") return raw;
     if (raw === null) {
       try {
         raw = localStorage.getItem(k);
@@ -41,6 +42,7 @@ export const Storage = {
       }
     } catch (_) {}
 
+    if (k === "anilist_token") return;
     try {
       localStorage.setItem(k, strVal);
     } catch (_) {}

@@ -6,7 +6,7 @@ import fs from "fs";
 try { process.loadEnvFile(); } catch (_) {}
 const [url, out = "/tmp/e2e.png"] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const mobile = process.argv.includes("--mobile");
-const code = fs.readFileSync("dist/sync-anilist.user.js", "utf8");
+const code = fs.readFileSync("_site/dist/sync-anilist.user.js", "utf8");
 
 const shim = `
   const __store = {};
@@ -30,9 +30,9 @@ await page.addInitScript(() => { window.__msgs = []; window.addEventListener("me
 await page.goto(url, { waitUntil: "networkidle", timeout: 45000 }).catch((e) => console.log("goto:", e.message));
 await page.waitForTimeout(5000);
 console.log(await page.evaluate(() => ({
-  slots: [...document.querySelectorAll(".al-slot")].map((s) => `${s.id}:${s.children.length}`),
+  slots: [...(document.getElementById("al-dock")?.shadowRoot?.querySelectorAll('[id^="al-slot-"]') || [])].map((s) => `${s.id}:${s.children.length}`),
   shelf: !!document.getElementById("al-home-continue-watching"),
-  bar: !!document.getElementById("al-control-bar")
+  bar: !!document.getElementById("al-dock")?.shadowRoot?.getElementById("al-control-bar")
 })));
 if (process.env.CLICK) { await page.click(process.env.CLICK); await page.waitForTimeout(6000); console.log("after click:", page.url()); }
 console.log("msgs:", [...new Set(await page.evaluate(() => window.__msgs))]);

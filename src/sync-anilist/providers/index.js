@@ -1,3 +1,4 @@
+import { trustedProvider } from "../../shared/provider-origins.js";
 import { AnimeUnityProvider } from "./animeunity.js";
 import { AnimeSaturnProvider } from "./animesaturn.js";
 
@@ -30,7 +31,7 @@ export function detectProviderName(hostname = "") {
 export function getProvider() {
   if (currentProvider) return currentProvider;
 
-  const providerName = detectProviderName(window.location.hostname);
+  const providerName = trustedProvider(window.location.origin);
   if (providerName === "AnimeUnity") {
     currentProvider = new AnimeUnityProvider();
   } else if (providerName === "AnimeSaturn") {

@@ -2,12 +2,11 @@ import "./styles.scss";
 import { Storage } from "../shared/storage.js";
 import { showToast } from "../shared/toast.js";
 import { AniListAPI } from "../shared/anilist/api.js";
-import { handleUrlToken, getTodayDate, openTokenModal } from "../shared/anilist/auth.js";
+import { setupPage, migrateAuth, getTodayDate, openTokenModal } from "../shared/anilist/auth.js";
 import { iconHtml, KeyRound, Plus, Trash2, ChevronDown, Sliders } from "../shared/icons.js";
 import { STATUS_CONFIG } from "../shared/anilist/statuses.js";
 import { openFriendPreferencesModal } from "./components/preferences-modal.js";
 
-handleUrlToken();
 
 let currentUser = null;
 const userEntries = new Map();
@@ -95,7 +94,7 @@ export const App = {
         <div class="al-bar-content">
           <span class="al-bar-warning">
             ${iconHtml(KeyRound, { width: 14, height: 14 })}
-            <span>Token not configured</span>
+            <span>Connect your account</span>
           </span>
           <button type="button" class="al-btn primary al-bar-login">
             ${iconHtml(KeyRound, { width: 12, height: 12 })}
@@ -332,33 +331,20 @@ export const App = {
       };
     }
 
-    const isGridCard = container.classList.contains("entry-card") || container.classList.contains("media-card");
     const titleCell = container.querySelector(".title");
-
-    if (isGridCard) {
-      container.style.position = "relative";
-      container.appendChild(box);
-    } else if (titleCell) {
-      const titleLink = titleCell.querySelector("a");
-      if (titleLink) {
-        titleLink.after(box);
-      } else {
-        titleCell.appendChild(box);
-      }
-    } else {
-      container.style.position = "relative";
-      container.appendChild(box);
-    }
+    const titleLink = titleCell?.querySelector("a");
+    if (titleLink) titleLink.after(box);
+    else (titleCell || container).append(box);
 
     if (hideAlreadyAdded && isAdded) {
       container.classList.add("al-card-hidden");
     }
   },
 
-  scanAndEnhanceDOM() {
+  scanAndEnhanceDOM(root = document) {
     if (!App.isFriendList() || !currentUser) return;
 
-    const links = document.querySelectorAll('a[href*="/anime/"]');
+    const links = root.matches?.('a[href*="/anime/"]') ? [root] : root.querySelectorAll('a[href*="/anime/"]');
     links.forEach((link) => {
       const href = link.getAttribute("href");
       const match = href?.match(/\/anime\/(\d+)/);
@@ -386,15 +372,25 @@ export const App = {
     });
 
     let lastPath = window.location.pathname;
-    setInterval(() => {
-      if (window.location.pathname !== lastPath) {
-        lastPath = window.location.pathname;
-        App.initUser();
-      } else if (App.isFriendList() && currentUser) {
-        App.scanAndEnhanceDOM();
+    const navigate = () => {
+      if (location.pathname === lastPath) return;
+      lastPath = location.pathname;
+      App.initUser();
+    };
+    new MutationObserver(records => {
+      navigate();
+      if (!App.isFriendList()) return;
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType === 1) App.scanAndEnhanceDOM(node);
       }
-    }, 700);
+    }).observe(document.body,{subtree:true,childList:true});
+    window.addEventListener("popstate",navigate);
+    window.navigation?.addEventListener("currententrychange",navigate);
+    setInterval(navigate,2000);
   }
 };
 
-App.init();
+if (!setupPage("friend")) {
+  migrateAuth();
+  App.init();
+}
