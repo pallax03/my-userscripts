@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/pallax03/my-userscripts/compare/v1.0.1...v1.1.0) (2026-12-31)
+
+
+### Features
+
+* **sync:** expand watching shelf, improve player controls and strengthen release checks ([#47](https://github.com/pallax03/my-userscripts/issues/47)) ([1f824d7](https://github.com/pallax03/my-userscripts/commit/1f824d75106db4c8049bd8489c8f61db64247bf2))
+
 ## [1.0.1](https://github.com/pallax03/my-userscripts/compare/v1.0.0...v1.0.1) (2026-12-26)
 
 
