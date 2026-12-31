@@ -1,191 +1,209 @@
 import { Storage } from "../../shared/storage.js";
-import { cleanTitle, generateSearchCandidates, extractSeason, scoreSearchResult } from "./base.js";
-
-import { DIRECTORY, UNITY, SATURN, exactOrigin, directoryCache, saveDirectory } from "../../shared/provider-origins.js";
+import { generateSearchCandidates, scoreSearchResult } from "./base.js";
+import { DIRECTORY, UNITY, exactOrigin, directoryCache, saveDirectory } from "../../shared/provider-origins.js";
 
 async function requestText(url) {
-  const origin = new URL(url).origin;
-  if (origin === location.origin || typeof GM_xmlhttpRequest !== "function") {
+  const target = new URL(url);
+  const samePage = value => {
+    if (exactOrigin(value) !== target.origin) return false;
+    const final = new URL(value);
+    return final.pathname.replace(/\/$/,"") === target.pathname.replace(/\/$/,"");
+  };
+  if (target.origin === location.origin || typeof GM_xmlhttpRequest !== "function") {
     try {
-      const response = await fetch(url, {redirect:"error", signal:AbortSignal.timeout(3500)});
+      const response = await fetch(url, {redirect:"error", credentials:"omit", signal:AbortSignal.timeout(3500)});
       return response.ok ? response.text() : null;
     } catch { return null; }
   }
-  return new Promise(resolve => GM_xmlhttpRequest({
-    method:"GET", url, anonymous:true, timeout:3500,
-    onload: r => resolve(r.status === 200 && exactOrigin(r.finalUrl) === origin ? r.responseText : null),
-    onerror: () => resolve(null), ontimeout: () => resolve(null)
-  }));
+  return new Promise(resolve => {
+    try {
+      GM_xmlhttpRequest({
+        method:"GET", url, anonymous:true, timeout:3500,
+        onload: r => resolve(r.status === 200 && samePage(r.finalUrl || r.responseURL) ? r.responseText : null),
+        onerror: () => resolve(null), ontimeout: () => resolve(null), onabort: () => resolve(null)
+      });
+    } catch { resolve(null); }
+  });
 }
 
 async function requestJson(url) {
   try { return JSON.parse(await requestText(url)); } catch { return null; }
 }
 
-export async function refreshDirectory() {
-  const html = await requestText(DIRECTORY);
-  if (!html) return null;
-  const doc = new DOMParser().parseFromString(html, "text/html");
+const parseHtml = html => html ? new DOMParser().parseFromString(html, "text/html") : null;
+
+let directoryRequest;
+export function refreshDirectory() {
+  directoryRequest ??= readDirectory().finally(() => { directoryRequest = null; });
+  return directoryRequest;
+}
+
+async function readDirectory() {
+  const doc = parseHtml(await requestText(DIRECTORY));
+  if (!doc) return null;
   const origins = [...new Set(Array.from(doc.querySelectorAll("ol li a[href]"), a => {
     const origin = exactOrigin(a.getAttribute("href"));
     return origin && new URL(origin).hostname.replace(/^www\./,"") === a.textContent.trim().toLowerCase().replace(/^www\./,"") ? origin : null;
-  }).filter(Boolean))];
+  }).filter(origin => origin && origin !== new URL(DIRECTORY).origin))];
   if (!origins.length) return null;
-  if (origins.includes(SATURN)) origins.unshift(...origins.splice(origins.indexOf(SATURN),1));
   saveDirectory(origins);
   return origins;
 }
 
-async function getTargetBaseUrl(providerName) {
-  if (providerName === "AnimeUnity") return UNITY;
-  const cached = directoryCache();
-  const tried = new Set();
-  async function available(origins) {
-    for (const origin of origins || []) {
-      if (tried.has(origin)) continue;
-      tried.add(origin);
-      if (Array.isArray((await requestJson(origin + "/api/search?q=naruto"))?.results)) return origin;
-    }
-  }
-  const found = await available(cached || await refreshDirectory());
-  if (found) return found;
-  if (cached) {
-    const next = await available(await refreshDirectory());
-    if (next) return next;
-  }
-  return DIRECTORY;
+function readMap(key) {
+  const map = Storage.get(key);
+  return map && typeof map === "object" && !Array.isArray(map) ? map : {};
 }
 
-/**
- * Resolves the absolute AnimeSaturn URL for a given AniList media and target episode
- * @param {Object} media
- * @param {number} targetEp
- * @returns {Promise<string>}
- */
-export async function resolveSaturnUrl(media, targetEp = 1, localOrigin) {
-  const asBase = localOrigin || await getTargetBaseUrl("AnimeSaturn");
-  if (!media?.id || asBase === DIRECTORY) return asBase;
-
-  const pref = Storage.get("al_pref_language") || "sub";
-  const isDubPref = pref === "dub";
-
-  const rawMap = Storage.get("al_as_map");
-  const map = rawMap && typeof rawMap === "object" && !Array.isArray(rawMap) ? rawMap : {};
-  const cached = map[media.id];
-
-  if (cached?.verified && /^[\w-]+$/.test(cached.slug)) {
-    const mediaSeason = extractSeason(media.title?.romaji || media.title?.english || media.title?.userPreferred || "");
-    const cachedSeason = cached.title ? extractSeason(cached.title) : null;
-    const seasonMatches = cachedSeason === null || cachedSeason === mediaSeason;
-
-    if (seasonMatches && (cached.dub === undefined || (cached.dub === 1) === isDubPref || cached.hasAlternativeDub === false)) {
-      return `${asBase}/anime/${cached.slug}/ep-${targetEp}`;
-    }
+function linkId(doc, host) {
+  for (const link of doc.querySelectorAll(`a[href^="https://${host}/anime/"]`)) {
+    const id = Number(link.href.match(/\/anime\/(\d+)(?:\/|$)/)?.[1]);
+    if (Number.isSafeInteger(id) && id > 0) return id;
   }
-
-  const candidates = generateSearchCandidates(media);
-
-  for (const query of candidates) {
-    try {
-      const data = await requestJson(`${asBase}/api/search?q=${encodeURIComponent(query)}`);
-      const results = data?.results || [];
-      if (!results.length) continue;
-
-      const scored = results
-        .map((r) => ({ result: r, score: scoreSearchResult(r, media, isDubPref) }))
-        .sort((a, b) => b.score - a.score);
-
-      const best = scored[0];
-      if (best && best.score >= 50 && /^\/anime\/[\w-]+\/?$/.test(best.result?.url)) {
-        const chosen = best.result;
-        const slug = chosen.url.replace(/^\/anime\//, "").replace(/\/$/, "");
-        const isDub = chosen.title?.includes("(ITA)") || chosen.url?.includes("-ita-") ? 1 : 0;
-
-        map[media.id] = {
-          slug, verified:true,
-          dub: isDub,
-          hasAlternativeDub: results.length > 1,
-          title: chosen.title,
-          updatedAt: Date.now()
-        };
-        Storage.set("al_as_map", map);
-
-        return `${asBase}/anime/${slug}/ep-${targetEp}`;
-      }
-    } catch (_) {}
-  }
-
-  const title = media.title?.english || media.title?.romaji || media.title?.userPreferred || "";
-  return `${asBase}/filter?key=${encodeURIComponent(cleanTitle(title))}`;
+  return null;
 }
 
-/**
- * Resolves the absolute AnimeUnity URL for a given AniList media and target episode
- * Uses the search and numbered episode APIs.
- * @param {Object} media
- * @param {number} targetEp
- * @returns {Promise<string>}
- */
-export async function resolveUnityUrl(media, targetEp = 1) {
-  const auBase = await getTargetBaseUrl("AnimeUnity");
-  if (!media?.id) return auBase;
+function saturnMatches(doc, media) {
+  const id = linkId(doc,"anilist.co");
+  return id ? id === media.id : Boolean(media.idMal && linkId(doc,"myanimelist.net") === media.idMal);
+}
 
-  const pref = Storage.get("al_pref_language") || "sub";
-  const prefDubInt = pref === "dub" ? 1 : 0;
+const saturnSlug = /^[\w-]+$/;
+const wantsDub = () => Storage.get("al_pref_language") === "dub";
 
-  const direct = async (id, slug) => {
-    const data = await requestJson(auBase + "/api/anime/" + id + "/episodes?start=" + targetEp);
-    const videos = data?.episodes?.find(ep => Number(ep.number) === targetEp)?.videos?.filter(v => !v.is_hidden) || [];
-    const video = videos.find(v => v.language === (prefDubInt ? "ita" : "jpn")) || videos[0];
-    const page = auBase + "/anime/" + id + "-" + slug;
-    return Number.isSafeInteger(video?.id) ? page + "/" + video.id : page;
-  };
-
-  const rawMap = Storage.get("al_au_map");
-  const map = rawMap && typeof rawMap === "object" && !Array.isArray(rawMap) ? rawMap : {};
+async function findSaturnTitle(origin, media, map) {
+  const matches = new Set();
+  async function check(slug) {
+    if (!saturnSlug.test(slug) || matches.has(slug)) return null;
+    matches.add(slug);
+    const url = `${origin}/anime/${slug}`;
+    const doc = parseHtml(await requestText(url));
+    return doc && saturnMatches(doc,media) ? {url,doc} : null;
+  }
   const cached = map[media.id];
-
-  if (cached?.verified && Number.isSafeInteger(cached.id) && /^[\w-]+$/.test(cached.slug)) {
-    if (cached.dub === undefined || cached.dub === prefDubInt || cached.hasAlternativeDub === false) {
-      return direct(cached.id, cached.slug);
+  if (cached?.verified && cached.origin === origin && cached.preference === wantsDub()) {
+    const hit = await check(cached.slug);
+    if (hit) return hit;
+    delete map[media.id];
+    Storage.set("al_as_map",map);
+  }
+  for (const query of generateSearchCandidates(media).slice(0,3)) {
+    const {results} = await requestJson(`${origin}/api/search?q=${encodeURIComponent(query)}`) || {};
+    if (!Array.isArray(results)) return null;
+    const ranked = results.filter(r => /^\/anime\/[\w-]+\/?$/.test(r?.url))
+      .map(r => ({slug:r.url.split("/")[2],score:scoreSearchResult(r,media,wantsDub())}))
+      .sort((a,b) => b.score-a.score);
+    for (const candidate of ranked.slice(0,4)) {
+      const hit = await check(candidate.slug);
+      if (!hit) continue;
+      map[media.id] = {slug:candidate.slug,origin,verified:true,preference:wantsDub(),updatedAt:Date.now()};
+      Storage.set("al_as_map",map);
+      return hit;
     }
   }
+  return null;
+}
 
-  const candidates = generateSearchCandidates(media);
-
-  for (const query of candidates) {
+function episodeLink(doc, selector, base, paths) {
+  for (const link of doc.querySelectorAll(selector)) {
     try {
-      const records = (await requestJson(auBase + "/api/search?q=" + encodeURIComponent(query)))?.data;
-      if (!Array.isArray(records) || !records.length) continue;
-
-      const matches = records.filter((r) => r.anilist_id === media.id);
-      let chosen = null;
-      if (matches.length > 0) {
-        chosen = matches.find((r) => (r.dub === 1) === (prefDubInt === 1)) || matches[0];
-      } else {
-        const scored = records
-          .map((r) => ({ record: r, score: scoreSearchResult(r, media, prefDubInt === 1) }))
-          .sort((a, b) => b.score - a.score);
-        if (scored[0] && scored[0].score >= 50) {
-          chosen = scored[0].record;
-        }
-      }
-
-      if (Number.isSafeInteger(chosen?.id) && /^[\w-]+$/.test(chosen.slug)) {
-        map[media.id] = {
-          id: chosen.id, verified:true,
-          slug: chosen.slug,
-          dub: chosen.dub,
-          hasAlternativeDub: records.length > 1,
-          title: chosen.title,
-          updatedAt: Date.now()
-        };
-        Storage.set("al_au_map", map);
-        return direct(chosen.id, chosen.slug);
-      }
-    } catch (_) {}
+      const url = new URL(link.getAttribute("href"),base);
+      const path = url.pathname.replace(/\/$/,"");
+      if (exactOrigin(url.href) === base.origin && paths.includes(path)) return url.origin + path;
+    } catch { /* Skip malformed provider links. */ }
   }
+  return null;
+}
 
-  const title = media.title?.english || media.title?.romaji || media.title?.userPreferred || "";
-  return `${auBase}/archivio?title=${encodeURIComponent(cleanTitle(title))}`;
+async function saturnPlayer({url,doc}, episode) {
+  const detail = new URL(url);
+  const playerPath = `${detail.pathname}/ep-${episode}`;
+  const previewPath = playerPath.replace(/^\/anime\//,"/episode/");
+  const entry = episodeLink(doc,'a[href*="/ep-"]',detail,[playerPath,previewPath]);
+  if (!entry) return null;
+
+  let page = parseHtml(await requestText(entry));
+  if (!page) return null;
+  let player = entry;
+  if (new URL(entry).pathname === previewPath) {
+    player = episodeLink(page,"a.ept-btn--play[href]",new URL(entry),[playerPath]);
+    if (!player) return null;
+    page = parseHtml(await requestText(player));
+  }
+  return page && episodeLink(page,"a.ep-tile.is-current[href], a.watch-ep-row.is-current[href]",new URL(player),[playerPath]);
+}
+
+export async function resolveSaturnUrl(media, episode, localOrigin) {
+  if (!media?.id) return null;
+  const map = readMap("al_as_map");
+  let fallback = null;
+  async function resolveAt(origin) {
+    if (exactOrigin(origin) !== origin || origin === new URL(DIRECTORY).origin) return null;
+    const hit = await findSaturnTitle(origin,media,map);
+    if (!hit) return null;
+    if (!episode) return hit.url;
+    fallback ??= hit.url;
+    return saturnPlayer(hit,episode);
+  }
+  if (localOrigin) {
+    const local = await resolveAt(localOrigin);
+    if (local) return local;
+  }
+  const origins = await refreshDirectory() || directoryCache() || [];
+  for (const origin of origins) {
+    if (origin === localOrigin) continue;
+    const target = await resolveAt(origin);
+    if (target) return target;
+  }
+  return fallback;
+}
+
+function unityProps(html) {
+  try {
+    return JSON.parse(parseHtml(html)?.querySelector("#app")?.dataset.page).props;
+  } catch { return null; }
+}
+
+export async function resolveUnityUrl(media, episode) {
+  if (!media?.id) return null;
+  const map = readMap("al_au_map");
+  const checked = new Set();
+  async function check({id,slug}) {
+    if (!Number.isSafeInteger(id) || id <= 0 || !/^[\w-]+$/.test(slug)) return null;
+    const url = `${UNITY}/anime/${id}-${slug}`;
+    if (checked.has(url)) return null;
+    checked.add(url);
+    const anime = unityProps(await requestText(url))?.anime;
+    if (Number(anime?.id) !== id || (anime.anilist_id ? Number(anime.anilist_id) !== media.id :
+      !media.idMal || Number(anime.mal_id) !== media.idMal)) return null;
+    map[media.id] = {id,slug,verified:true,updatedAt:Date.now()};
+    Storage.set("al_au_map",map);
+    if (!episode) return url;
+    const data = await requestJson(`${UNITY}/api/anime/${id}/episodes?start=${episode}`);
+    const match = Array.isArray(data?.episodes) && data.episodes.find(record => Number(record?.number) === episode);
+    const videos = Array.isArray(match?.videos) ? match.videos.filter(v => !v?.is_hidden && Number.isSafeInteger(v?.id) && v.id > 0) : [];
+    const video = videos.find(v => v.language === (wantsDub() ? "ita" : "jpn")) || videos[0];
+    if (!video) return url;
+    const target = `${url}/${video.id}`;
+    const props = unityProps(await requestText(target));
+    return Number(props?.anime?.id) === id && Number(props?.episode?.number) === episode ? target : url;
+  }
+  if (map[media.id]?.verified) {
+    const hit = await check(map[media.id]);
+    if (hit) return hit;
+    delete map[media.id];
+    Storage.set("al_au_map",map);
+  }
+  for (const query of generateSearchCandidates(media).slice(0,3)) {
+    const {data} = await requestJson(`${UNITY}/api/search?q=${encodeURIComponent(query)}`) || {};
+    if (!Array.isArray(data)) continue;
+    const ranked = data.filter(record => record && Number.isSafeInteger(record.id))
+      .map(record => ({record,score:scoreSearchResult({...record,episodes:record.total_episodes},media,wantsDub())}))
+      .sort((a,b) => b.score-a.score);
+    for (const {record} of ranked.slice(0,4)) {
+      const hit = await check(record);
+      if (hit) return hit;
+    }
+  }
+  return null;
 }

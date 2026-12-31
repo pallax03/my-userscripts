@@ -8,7 +8,9 @@ export async function openAlternate(media, episode, provider) {
   const page = location.href;
   try {
     const url = provider.name === "AnimeUnity" ? await resolveSaturnUrl(media, episode) : await resolveUnityUrl(media, episode);
-    if (location.href === page && url) location.assign(url);
+    if (location.href !== page) return;
+    if (url) location.assign(url);
+    else showToast("Anime unavailable on the other provider", true);
   } catch (error) {
     Logger.warn("Provider unavailable", error);
     if (location.href === page) showToast("Provider unavailable", true);
@@ -19,7 +21,7 @@ export function renderCrossSwitch({ media, activeEp = 0, provider = null } = {})
   const isUnity = provider?.name === "AnimeUnity";
   const targetSiteName = isUnity ? "AnimeSaturn" : "AnimeUnity";
   const targetIcon = isUnity ? Globe : Tv;
-  const targetEp = activeEp > 0 ? activeEp : 1;
+  const targetEp = activeEp > 0 ? activeEp : null;
 
   const container = slot("switch");
   const existing = container.querySelector("#al-cross-switch-btn");
@@ -40,8 +42,10 @@ export function renderCrossSwitch({ media, activeEp = 0, provider = null } = {})
     container.appendChild(btn);
   }
 
-  btn.title = `Watch on ${targetSiteName} (Ep. ${targetEp})`;
-  btn.innerHTML = iconHtml(targetIcon, { width: 16, height: 16 }) + " " + targetSiteName;
+  btn.title = targetEp ? `Watch on ${targetSiteName} (Ep. ${targetEp})` : `Open on ${targetSiteName}`;
+  const label = iconHtml(targetIcon, { width: 16, height: 16 }) + `<span class="desktop-name">${targetSiteName}</span>`;
+  btn.setAttribute("aria-label",targetSiteName);
+  btn.innerHTML = label;
 
   // Bind single click handler
   btn.onclick = async (e) => {
@@ -57,7 +61,7 @@ export function renderCrossSwitch({ media, activeEp = 0, provider = null } = {})
     } finally {
       btn.disabled = false;
       btn.classList.remove("is-loading");
-      btn.innerHTML = iconHtml(targetIcon) + " " + targetSiteName;
+      btn.innerHTML = label;
     }
   };
 }

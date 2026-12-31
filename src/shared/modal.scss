@@ -1,15 +1,15 @@
 @use "theme";
 .al-overlay,.al-toast {
   @include theme.theme;
-  background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);
+  @include theme.surface;
   box-sizing:border-box;padding:16px;
 }
 .al-overlay {width:min(420px,calc(100vw - 24px));max-height:85dvh;margin:auto;overflow:auto;overscroll-behavior:contain}
 .al-overlay::backdrop {background:#121c2999}
 .al-overlay :is(button,input,select,a) {font:inherit;min-height:44px;min-width:44px}
-.al-overlay :is(button,select,input) {color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.al-overlay :is(button,select,input) {@include theme.button; padding:6px 12px}
 .al-overlay button,.al-overlay select {cursor:pointer}
-.al-overlay .primary {background:var(--accent);color:var(--on-accent)}
+.al-overlay .primary {@include theme.primary;}
 .al-overlay a {color:var(--accent);display:inline-flex;align-items:center}
 .al-overlay :is(.al-modal-header,.al-modal-header-left,.al-modal-actions,.al-pref-header) {display:flex;align-items:center;gap:8px;justify-content:space-between}
 .al-overlay .al-modal-actions {margin-top:16px;justify-content:flex-end}

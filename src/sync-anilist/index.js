@@ -12,7 +12,7 @@ import { cleanTitle, extractSeason } from "./providers/base.js";
 
 import { Settings } from "./settings.js";
 import { Resume, resolveResumeAction, isResumeEligibleEpisode } from "./resume.js";
-import { watchDecision, episodeDecision, validResume, isEpisodeFinished, computeProgressUpdate } from "./domain/tracking.js";
+import { episodeDecision, validResume, isEpisodeFinished, computeProgressUpdate } from "./domain/tracking.js";
 import { renderNav } from "./components/nav.js";
 import { renderActions } from "./components/actions.js";
 import { renderWatchingShelf } from "./components/watching-shelf.js";
@@ -33,6 +33,7 @@ let isMediaLoading = false;
 
 let homeEntries = null;
 let homeFetching = false;
+let homePartners = new Map();
 
 let currentBuddyData = null;
 
@@ -87,8 +88,8 @@ async function openEpisode(media, episode) {
   try {
     const url = await provider.resolveTargetUrl(media, episode);
     if (path !== location.pathname) return;
-    const title = encodeURIComponent(media.title?.english || media.title?.romaji || "");
-    location.href = url || (provider.name === "AnimeUnity" ? "/archivio?title=" : "/filter?key=") + title;
+    if (url) location.assign(url);
+    else showToast("Episode unavailable", true);
   } catch { showToast("Episode unavailable", true); }
 }
 
@@ -353,6 +354,127 @@ function injectHomeShelf(shelfElement) {
   anchor.element[position[anchor.position] || "append"](shelfElement);
 }
 
+async function loadHomePartners(entries, userId) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const buddy = Buddy.extract(entry.notes)?.toLowerCase();
+    if (!buddy) continue;
+    if (!groups.has(buddy)) groups.set(buddy, []);
+    groups.get(buddy).push(entry.mediaId);
+  }
+  const partners = new Map();
+  for (const [buddy, ids] of groups) {
+    if (userId !== currentUser?.id || !isHome()) return;
+    const collection = await Buddy.getBuddyCollection(buddy);
+    for (const id of ids) {
+      if (collection.has(id)) partners.set(id, collection.get(id));
+    }
+  }
+  if (userId !== currentUser?.id || homeEntries !== entries || !isHome()) return;
+  homePartners = partners;
+  renderHome();
+}
+
+function statusUpdate(media, entry, status) {
+  if (!Object.hasOwn(AniListAPI.statuses,status) || status === "REPEATING" || status === entry.status) return null;
+  const params = {mediaId:media.id,status};
+  if (status === "COMPLETED") {
+    if (media.episodes) params.progress = Math.max(entry.progress,media.episodes);
+    if (!entry.completedAt?.year) params.completedAt = getTodayDate();
+    if (entry.status === "REPEATING") params.repeat = (entry.repeat || 0) + 1;
+  }
+  if (["COMPLETED","CURRENT"].includes(status) && !entry.startedAt?.year) params.startedAt = getTodayDate();
+  return params;
+}
+
+function changeHomeEntry(snapshot, action, value) {
+  const userId = currentUser?.id;
+  const path = location.pathname;
+  const version = syncVersion;
+  const current = () => userId && userId === currentUser?.id && path === location.pathname
+    && version === syncVersion && isHome();
+  const operation = writeTail.then(async () => {
+    if (!current()) return false;
+    const entry = homeEntries?.find(item => item.id === snapshot.id);
+    if (!entry || entry !== snapshot) return false;
+    const media = entry.media;
+    if (action === "remove") {
+      const result = await AniListAPI.deleteEntry(entry.id);
+      if (!result?.DeleteMediaListEntry?.deleted) return false;
+      if (current()) {
+        homeEntries = homeEntries.filter(item => item.id !== entry.id);
+        homePartners.delete(entry.mediaId);
+        Resume.clearLocal(media.id);
+        renderHome();
+      }
+      return true;
+    }
+
+    let params = {mediaId:media.id};
+    let resume;
+    let clearResume = false;
+    if (action === "status") {
+      params = statusUpdate(media,entry,value);
+      if (params && Object.hasOwn(params,"progress")) clearResume = true;
+    } else if (action === "buddy") {
+      params.notes = Buddy.apply(entry.notes,value);
+    } else if (action === "resume") {
+      clearResume = true;
+    } else if (action === "progress" || action === "sync") {
+      let progress = value;
+      let intent = "correct";
+      let overrideStatus;
+      if (action === "sync") {
+        if (homePartners.get(entry.mediaId) !== value) return false;
+        const buddyResume = Resume.extract(value.notes);
+        const state = computeBuddySyncState({myProgress:entry.progress,myStatus:entry.status,
+          myResume:bestResume({id:media.id,mediaListEntry:entry}), buddyProgress:value.progress,
+          buddyStatus:value.status,buddyResume});
+        if (!state.canSync) return false;
+        resume = state.resumeToApply;
+        progress = state.isEpAhead ? value.progress : entry.progress;
+        if (!state.isEpAhead) params.notes = Resume.apply(entry.notes,resume);
+        else {
+          intent = "buddy";
+          overrideStatus = state.canSyncCompleted ? "COMPLETED" : undefined;
+        }
+      }
+      if (progress !== entry.progress || action === "progress") {
+        params = computeProgressUpdate({mediaId:media.id,newProgress:progress,totalEp:media.episodes,
+          entry,intent,overrideStatus,today:getTodayDate()})?.params;
+        if (params) {
+          if (resume) params.notes = Resume.apply(entry.notes,resume);
+          else clearResume = true;
+        }
+      }
+    }
+    if (!params) return false;
+    if (clearResume && Resume.extract(entry.notes)) params.notes = Resume.clear(entry.notes);
+    if (Object.keys(params).length > 1) {
+      const result = await AniListAPI.saveEntry(params);
+      if (!result?.SaveMediaListEntry) return false;
+      Object.assign(params,result.SaveMediaListEntry);
+    }
+    if (current() && homeEntries?.includes(entry)) {
+      if (clearResume) Resume.clearLocal(media.id);
+      if (resume) Resume.setLocal(media.id,resume);
+      if (action === "buddy") {
+        if (value) Settings.set("defaultBuddy",value);
+        homePartners.delete(entry.mediaId);
+      }
+      const updated = {...entry,...params};
+      homeEntries = homeEntries.flatMap(item => item !== entry ? [item] :
+        ["CURRENT","REPEATING"].includes(updated.status) ? [updated] : []);
+      renderHome();
+      if (action === "buddy") void loadHomePartners(homeEntries,userId);
+    }
+    return true;
+  });
+  const result = operation.catch(error => { Logger.warn("Shelf update failed",error); return false; });
+  writeTail = result;
+  return result;
+}
+
 async function loadHomeWatching() {
   if (homeFetching) return;
   homeFetching = true;
@@ -367,11 +489,15 @@ async function loadHomeWatching() {
 
   try {
     const user = currentUser;
+    const previous = homeEntries;
     const data = await AniListAPI.getUserWatching(user.id);
-    if (user.id !== currentUser?.id) return;
+    if (user.id !== currentUser?.id || homeEntries !== previous) return;
+    if (!data?.MediaListCollection && previous) return;
     const lists = data?.MediaListCollection?.lists || [];
     homeEntries = lists.flatMap((l) => l.entries || []);
     homeEntries.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    homePartners.clear();
+    void loadHomePartners(homeEntries,user.id);
 
   } catch (err) {
     Logger.warn("Error loading watching collection:", err);
@@ -396,8 +522,12 @@ function renderHome() {
     return;
   }
 
-  if (homeEntries === null && homeFetching) return;
-  const shelf = renderWatchingShelf({entries:homeEntries || [], viewer:currentUser, onLogin:openAuth, onWatch:openEpisode, alternateName:provider.name === "AnimeUnity" ? "AnimeSaturn" : "AnimeUnity", onAlternate:(media, ep) => openAlternate(media, ep, provider)});
+  if (currentUser && homeEntries === null && homeFetching) return;
+  const shelf = renderWatchingShelf({entries:homeEntries || [], viewer:currentUser, onLogin:openAuth,
+    partners:homePartners, onChange:changeHomeEntry, onWatch:openEpisode,
+    alternateName:provider.name === "AnimeUnity" ? "AnimeSaturn" : "AnimeUnity",
+    onAlternate:(media, episode) => openAlternate(media, episode, provider)
+  }, document.getElementById("al-home-continue-watching"));
   injectHomeShelf(shelf);
 }
 
@@ -426,6 +556,7 @@ export const App = {
     currentUser = null;
     currentMedia = null;
     homeEntries = null;
+    homePartners.clear();
 
     currentBuddyData = null;
     trackedProgress = -1;
@@ -508,14 +639,8 @@ export const App = {
         });
       },
       onStatusChange: status => writeCurrent(async (media,entry) => {
-        if (!Object.hasOwn(AniListAPI.statuses,status) || status === "REPEATING" || status === entry.status) return;
-        const params = {mediaId:media.id,status};
-        if (status === "COMPLETED") {
-          if (media.episodes) params.progress = Math.max(entry.progress,media.episodes);
-          if (!entry.completedAt?.year) params.completedAt = getTodayDate();
-          if (entry.status === "REPEATING") params.repeat = (entry.repeat || 0) + 1;
-        }
-        if (["COMPLETED","CURRENT"].includes(status) && !entry.startedAt?.year) params.startedAt = getTodayDate();
+        const params = statusUpdate(media,entry,status);
+        if (!params) return;
         const result = await AniListAPI.saveEntry(params);
         if (!result?.SaveMediaListEntry) return;
         Object.assign(entry,params,result.SaveMediaListEntry);
@@ -563,7 +688,7 @@ export const App = {
     });
 
     provider?.highlightEpisodes(trackedProgress);
-    renderCrossSwitch({ media: currentMedia, activeEp: activeEp || (currentMedia && watchDecision(currentMedia.mediaListEntry, currentMedia, bestResume(currentMedia)).episode), provider });
+    renderCrossSwitch({ media: currentMedia, activeEp: isWatch ? activeEp : null, provider });
     if (isWatch && activeEp > 0) {
       renderAutoSkipButton(provider);
     }

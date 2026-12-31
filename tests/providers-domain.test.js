@@ -61,7 +61,7 @@ it("trusts pinned Unity and only published Saturn origins after a rotation", () 
   }
 });
 
-it("falls back to the directory when a cached host redirects to a clone and refresh fails", async () => {
+it("stays on the current page when a cached host redirects to a clone and refresh fails", async () => {
   const {resolveSaturnUrl} = await import("../src/sync-anilist/providers/cross-site.js");
   const requests = [];
   globalThis.location = new URL(UNITY);
@@ -73,8 +73,8 @@ it("falls back to the directory when a cached host redirects to a clone and refr
   };
   try {
     saveDirectory(["https://www.animesaturn.cc"]);
-    assert.equal(await resolveSaturnUrl({id:21},6), "https://www.animesaturn.me/");
-    assert.deepEqual(requests,["https://www.animesaturn.cc/api/search?q=naruto","https://www.animesaturn.me/"]);
+    assert.equal(await resolveSaturnUrl({id:21,title:{english:"Naruto"}},6), null);
+    assert.deepEqual(requests,["https://www.animesaturn.me/","https://www.animesaturn.cc/api/search?q=Naruto"]);
   } finally {
     delete globalThis.location;
     delete globalThis.GM_xmlhttpRequest;
