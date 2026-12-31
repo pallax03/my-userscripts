@@ -1,5 +1,6 @@
 import { BaseProvider } from "./base.js";
-import { getAnimeMetadata, getCurrentEpisode, getTotalEpisodes, getEpisodeUrl, resolveAnimeUnityAnime } from "../../shared/animeunity/site.js";
+import { getAnimeMetadata, getCurrentEpisode, getTotalEpisodes } from "../../shared/animeunity/site.js";
+import { resolveUnityUrl } from "./cross-site.js";
 import { Storage } from "../../shared/storage.js";
 
 export class AnimeUnityProvider extends BaseProvider {
@@ -52,7 +53,6 @@ export class AnimeUnityProvider extends BaseProvider {
   }
 
   async resolveTargetUrl(media, targetEp = 1) {
-    const anime = await resolveAnimeUnityAnime(media);
-    return anime ? getEpisodeUrl(anime, targetEp) : null;
+    return resolveUnityUrl(media, targetEp);
   }
 }

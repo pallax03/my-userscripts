@@ -1,0 +1,22 @@
+name: Bug report
+description: Bug report for a userscript or project tooling
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Keep credentials and personal information private. See SECURITY.md for sensitive issues.
+  - type: textarea
+    attributes:
+      label: Reproduction steps and affected script
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected and actual result
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Browser, manager and script versions
+    validations:
+      required: true

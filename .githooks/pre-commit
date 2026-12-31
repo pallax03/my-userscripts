@@ -1,4 +1,2 @@
 #!/bin/sh
-set -e
-npm run lint
-npm test
+exec npm run check:fast

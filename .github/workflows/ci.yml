@@ -1,6 +1,7 @@
 name: CI
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
     branches: [master]
   push:
     branches: [master]
@@ -9,26 +10,52 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Check scoped PR title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)\([a-zA-Z0-9._/-]+\)!?: [^[:space:]].*$'
+          [[ "$TITLE" =~ $pattern ]] || { echo "Use type(scope): description"; exit 1; }
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npx --no-install playwright-core install --with-deps webkit
-      - run: npm run check
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run validate
+      - name: Offline browser scenarios
+        id: browsers
+        run: npm run test:e2e
       - name: Confirm a repeatable build
         run: |
-          cp _site/dist/SHA256SUMS "$RUNNER_TEMP/first-build"
+          mv _site "$RUNNER_TEMP/first-build"
           npm run build
-          cmp "$RUNNER_TEMP/first-build" _site/dist/SHA256SUMS
+          diff -qr "$RUNNER_TEMP/first-build" _site
+          mv _site "$RUNNER_TEMP/second-build"
+          mv "$RUNNER_TEMP/first-build" _site
+      - name: Report verification
+        if: always()
+        run: |
+          echo "Verification for $GITHUB_SHA - ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${{ steps.browsers.outcome }}" == failure ]]; then
+            echo "Check the last engine and suite in Offline browser scenarios. Reproduce with PW_ENGINE=chrome or PW_ENGINE=webkit and npm run test:e2e." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/master'
         with:
@@ -41,6 +68,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'palla-x[bot]' &&
       (github.head_ref == 'release-please--branches--master' ||
        github.head_ref == 'release-please--branches--master--components--my-userscripts')
     runs-on: ubuntu-latest
@@ -65,4 +93,6 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/release.yml
-    secrets: inherit
+    secrets:
+      APP_ID: ${{ secrets.APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}

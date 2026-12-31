@@ -184,9 +184,10 @@ export function renderAutoSkipButton(provider) {
 
   container.innerHTML = `
     <div class="al-dock-skip-cluster">
-      <button type="button" class="al-dock-chip al-is-toggle ${isActive ? "is-tracked" : "is-pending"}" id="al-skip-toggle-btn" title="${srcLabel}: ${isActive ? "Auto-skip ON (OP & ED)" : "Auto-skip OFF"}">
+      <button type="button" class="al-dock-chip al-is-toggle ${isActive ? "is-tracked" : "is-pending"}" id="al-skip-toggle-btn" aria-label="Auto-skip ${isActive ? "on" : "off"}" aria-pressed="${isActive}" title="${srcLabel}: ${isActive ? "Auto-skip ON (OP & ED)" : "Auto-skip OFF"}">
         ${iconHtml(SkipForward, { width: 11, height: 11 })}
-        <span>Auto-skip ${isActive ? "on" : "off"}</span>
+        <span class="desktop-name">Auto-skip ${isActive ? "on" : "off"}</span>
+        <span class="compact-name" aria-hidden="true">Skip</span>
       </button>
       ${settings.communityAniSkip && voteSeg?.skipId ? `
         <div class="al-skip-pill-votes" title="Vote ${voteKindLabel} skip timing">

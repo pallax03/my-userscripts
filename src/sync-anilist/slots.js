@@ -17,7 +17,9 @@ export function dockRoot() {
     document.body.append(host);
     const row = document.createElement("div");
     row.id = "al-dock-row";
-    host.shadowRoot.append(row);
+    const tools = document.createElement("div");
+    tools.id = "al-dock-aux";
+    host.shadowRoot.append(tools, row);
   }
   return host.shadowRoot;
 }
@@ -31,18 +33,20 @@ export function slot(name) {
     element.id = id;
     const row = root.getElementById("al-dock-row");
     if (["actions","nav"].includes(name)) row.append(element);
+    else if (["switch","skip","now"].includes(name)) root.getElementById("al-dock-aux").append(element);
     else row.before(element);
   }
   return element;
 }
 
-export function bindPanel(trigger, panel) {
-  if ("showPopover" in panel) {
+export function bindPanel(trigger, panel, {inline = false} = {}) {
+  if (!inline && "showPopover" in panel) {
     panel.popover = "auto";
     trigger.popoverTargetElement = panel;
     return () => panel.hidePopover();
   }
   panel.hidden = true;
+  trigger.setAttribute("aria-expanded","false");
   const close = () => { panel.hidden = true; trigger.setAttribute("aria-expanded","false"); };
   trigger.onclick = () => {
     panel.hidden = !panel.hidden;

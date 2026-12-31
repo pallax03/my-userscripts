@@ -1,7 +1,7 @@
 name: AI Agent Task
-description: Structured task specification for deterministic AI-agent execution
+description: Structured task specification for an AI-assisted contribution
 title: "[Task]: "
-labels: ["agent-ready"]
+labels: ["enhancement"]
 body:
   - type: textarea
     id: goal
@@ -23,15 +23,14 @@ body:
       label: Invariants (Must Not Break)
       description: Specific rules from AGENTS.md / docs/SPEC.md that must be preserved.
       value: |
-        - AniList remains the Single Point of Truth
-        - Zero DOM scraping / zero JWPlayer iframe DOM mutation
-        - Keep #al-dock anchored bottom-right with zero mobile clipping
+        - Preserve existing installations, permissions and credential boundaries.
+        - Identify applicable product contracts and excluded changes.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance Criteria & Automated Tests
-      description: Concrete checkboxes + tests the agent must write/run to prove completion 100% autonomously.
+      description: List observable outcomes, regression cases and commands to run.
     validations:
       required: true

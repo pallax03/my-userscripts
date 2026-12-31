@@ -31,7 +31,7 @@ const shim = `
   window.GM_deleteValue = (k) => { delete __store[k]; };
   window.GM_xmlhttpRequest = ({ method = "GET", url, headers, data, onload, onerror }) =>
     fetch(url, { method, headers, body: data })
-      .then(async (r) => onload({ status: r.status, finalUrl:r.url, responseText: await r.text() }))
+      .then(async (r) => onload({ status: r.status, ${process.env.PW_ENGINE === "webkit" ? "responseURL" : "finalUrl"}:r.url, responseText: await r.text() }))
       .catch(onerror);
   window.unsafeWindow = window;
 `;
@@ -71,18 +71,50 @@ const EPISODES_DATA = {
   ]
 };
 
+async function requestedResumeTime(page) {
+  return await page.evaluate(async () => {
+    const iframe = document.createElement("iframe");
+    iframe.srcdoc = "<script>window.receivedSeek = null; window.addEventListener('message', e => { if (e.data?.type === 'AL_RESUME_SEEK') window.receivedSeek = e.data.target; }); window.top.postMessage({ type: 'AL_PLAYER_READY', duration: 1500 }, '*');</" + "script>";
+    document.body.appendChild(iframe);
+    await new Promise((r) => setTimeout(r, 1250));
+    return iframe.contentWindow?.receivedSeek ?? null;
+  });
+}
+
 async function setupRoutes(ctx, state) {
   await ctx.route("**/*", async (route) => {
     const url = route.request().url();
 
     if (url === "https://www.animesaturn.me/") {
-      return route.fulfill({contentType:"text/html", body:'<ol><li><a href="https://www.animemars.org/">Animemars.org</a></li></ol><a href="https://animesaturn.fake">Other</a>'});
+      return route.fulfill({contentType:"text/html", body:'<ol><li><a href="https://www.animesaturn.net/">Animesaturn.net</a></li><li><a href="https://www.animemars.org/">Animemars.org</a></li></ol><a href="https://animesaturn.fake">Other</a>'});
+    }
+    if (url.startsWith("https://www.animesaturn.net/api/search")) {
+      return route.fulfill({status:503,body:"Unavailable"});
     }
     if (url.startsWith("https://www.animemars.org/api/search")) {
-      return route.fulfill({json:{results:[{title:"One Piece", anilist_id:21, url:"/anime/one-piece"}]}});
+      return route.fulfill({json:{results:state.saturnNoMatch ? [] : [{title:"One Piece", anilist_id:21, url:"/anime/one-piece"}]}});
     }
-    if (url.startsWith("https://www.animemars.org/anime/one-piece")) {
-      return route.fulfill({contentType:"text/html",body:'<main><h1>One Piece</h1><a href="https://anilist.co/anime/21">AniList</a></main>'});
+    if (url === "https://www.animemars.org/") {
+      return route.fulfill({contentType:"text/html",body:"<!doctype html><main></main>"});
+    }
+    const saturnPlayerPath = "/anime/one-piece/ep-6";
+    const saturnPreviewPath = "/episode/one-piece/ep-6";
+    if (url === "https://www.animemars.org/anime/one-piece") {
+      const href = state.directSaturnPlayer ? saturnPlayerPath : saturnPreviewPath;
+      return route.fulfill({contentType:"text/html",body:`<!doctype html><main><h1>One Piece</h1><a href="https://anilist.co/anime/21">AniList</a><a href="${href}">6</a></main>`});
+    }
+    if (url === "https://www.animemars.org" + saturnPreviewPath) {
+      return route.fulfill({contentType:"text/html",body:`<!doctype html><a class="ept-btn--play" href="${state.saturnPlayLink || saturnPlayerPath}">Play</a>`});
+    }
+    if (url === "https://www.animemars.org" + saturnPlayerPath) {
+      return route.fulfill({contentType:"text/html",body:`<!doctype html><main><h1>One Piece</h1><a href="https://anilist.co/anime/21">AniList</a><a class="ep-tile is-current" href="${saturnPlayerPath}">6</a></main>`});
+    }
+    if (url === "https://animeunity.cv/anime/999-old-one-piece") {
+      state.staleUnityLookups = (state.staleUnityLookups || 0) + 1;
+      return route.fulfill({status:404,body:"Not found"});
+    }
+    if (state.unityEpisodeMissing && url === "https://animeunity.cv/anime/12-one-piece/50574") {
+      return route.fulfill({status:404,body:"Not found"});
     }
     if (url.startsWith("https://graphql.anilist.co")) {
       const body = JSON.parse(route.request().postData() || "{}");
@@ -92,7 +124,7 @@ async function setupRoutes(ctx, state) {
       if (q.includes("Viewer")) {
         return route.fulfill({
           contentType: "application/json",
-          body: JSON.stringify({ data: { Viewer: { id: 1, name: "TestUser", avatar: { medium: "" } } } })
+          body: JSON.stringify({ data: { Viewer: { id: 1, name: "TestUser", avatar: { medium: "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2724%27 height=%2724%27%3E%3Crect width=%2724%27 height=%2724%27 fill=%27teal%27/%3E%3C/svg%3E" } } } })
         });
       }
 
@@ -121,9 +153,14 @@ async function setupRoutes(ctx, state) {
         });
       }
 
+      if (q.includes("DeleteMediaListEntry")) {
+        state.deleted = vars.id;
+        return route.fulfill({json:{data:{DeleteMediaListEntry:{deleted:true}}}});
+      }
+
       if (q.includes("MediaListCollection")) {
         // Check if buddy lookup or viewer collection
-        if (vars.u === 2 || vars.userName === "brother") {
+        if (vars.u === 2 || vars.u === "brother" || vars.userName === "brother") {
           return route.fulfill({
             contentType: "application/json",
             body: JSON.stringify({
@@ -135,6 +172,7 @@ async function setupRoutes(ctx, state) {
                       mediaId: 21,
                       status: "CURRENT",
                       progress: state.buddyProgress,
+                      notes: state.buddyNotes || "",
                       media: { id: 21, idMal: 21, episodes: 1122, title: { romaji: "One Piece", english: "One Piece" } }
                     }]
                   }]
@@ -164,11 +202,11 @@ async function setupRoutes(ctx, state) {
                       episodes: 1122,
                       status: "RELEASING",
                       siteUrl: "https://anilist.co/anime/21",
-                      coverImage: { large: "", medium: "" },
+                      coverImage: { large: state.coverUrl || "", medium: "" },
                       title: { romaji: "One Piece", english: "One Piece" },
                       nextAiringEpisode: state.nextAir || {episode:10,timeUntilAiring:86400}
                     }
-                  }]
+                  }, ...(state.homeExtra || [])]
                 }]
               }
             }
@@ -314,30 +352,117 @@ try {
   const homeDock = await page.locator("#al-dock").boundingBox();
   assert.ok(homeDock && homeDock.x >= 0 && homeDock.x + homeDock.width <= 1280, "Home dock within desktop viewport");
 
-  await page.getByRole("button",{name:"View all"}).click();
-  await page.locator("dialog").getByRole("button",{name:"Watch 6"}).click();
+  const watchCard = page.locator(".track article").first();
+  const desktopCard = await watchCard.boundingBox();
+  assert.equal(desktopCard.width,360);
+  assert.equal(desktopCard.height,176);
+  assert.equal(await watchCard.locator("progress").evaluate(el=>el.value),5);
+  await page.locator(".account-avatar img").waitFor();
+  const unwatched = page.getByRole("button",{name:/^Unwatched/});
+  await unwatched.click();
+  assert.equal(await unwatched.getAttribute("aria-pressed"),"true");
+  await unwatched.click();
+  await page.getByRole("button",{name:"Actions for One Piece"}).click();
+  await page.locator(".card-panel").getByRole("spinbutton",{name:"Watched episodes"}).waitFor();
+  const coverBounds = await watchCard.locator(".card-cover").boundingBox();
+  const panelBounds = await watchCard.locator(".card-panel").boundingBox();
+  assert.ok(panelBounds.x >= coverBounds.x + coverBounds.width - 1
+    && panelBounds.x + panelBounds.width <= desktopCard.x + desktopCard.width
+    && panelBounds.y + panelBounds.height <= desktopCard.y + desktopCard.height,
+  "The desktop action overlay replaces the card body and leaves the poster visible");
+  await page.keyboard.press("Escape");
+  assert.equal(await watchCard.locator(".card-panel").isVisible(),false);
+  assert.equal(await watchCard.locator(".card-more").evaluate(el=>el === el.getRootNode().activeElement),true);
+  await watchCard.locator(".card-more").click();
+  state.fail = true;
+  await page.locator(".card-panel").getByRole("button",{name:"Add one episode"}).click();
+  await page.getByText("AniList error: Save failed").waitFor();
+  assert.equal(state.progress,5);
+  state.fail = false;
+  const shelfMutations = state.mutations.length;
+  await page.getByRole("button",{name:"Sync Ep. 7",exact:true}).waitFor();
+  const play = page.getByRole("button",{name:"Watch 6",exact:true});
+  if (!await page.locator(".card-buttons").getByRole("button",{name:"Watch 6",exact:true}).count()) {
+    await page.locator(".card-panel").getByRole("button",{name:"Watch 6",exact:true}).click();
+  } else {
+    await page.locator(".card-panel header button").click();
+    await play.click();
+  }
   await page.waitForURL("**/50574");
-  assert.equal(state.mutations.length,0);
+  assert.equal(state.mutations.length,shelfMutations);
   await page.goto("https://animeunity.cv/");
-  await page.locator(".track").getByRole("button",{name:"AnimeSaturn"}).click();
-  await page.waitForURL("https://www.animemars.org/anime/one-piece/ep-6");
-  await page.click("#al-anime-trigger");
+  await page.getByRole("button",{name:"Actions for One Piece"}).click();
+  await page.locator(".card-panel").getByRole("button",{name:"AnimeSaturn"}).click();
+  const saturnPlayer = "https://www.animemars.org/anime/one-piece/ep-6";
+  await page.waitForURL(saturnPlayer);
+  assert.equal(await page.locator(".ep-tile.is-current").innerText(),"6");
+  await page.locator("#al-cross-switch-btn").waitFor();
+  await page.evaluate(() => window.GM_setValue("al_au_map",JSON.stringify({21:{id:999,slug:"old-one-piece",verified:true}})));
   await page.click("#al-cross-switch-btn");
   await page.waitForURL("https://animeunity.cv/anime/12-one-piece/50574");
-  await page.click("#al-anime-trigger");
+  assert.equal(state.staleUnityLookups,1,"Recovered from a stale cached page returning 404");
+  await page.goto("https://animeunity.cv/anime/12-one-piece");
+  await page.click("#al-cross-switch-btn");
+  await page.waitForURL("https://www.animemars.org/anime/one-piece");
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50574");
+  await page.click("#al-cross-switch-btn");
+  await page.waitForURL(saturnPlayer);
+  state.unityEpisodeMissing = true;
+  await page.click("#al-cross-switch-btn");
+  await page.waitForURL("https://animeunity.cv/anime/12-one-piece");
+  state.unityEpisodeMissing = false;
+  await page.goto(saturnPlayer);
+  await page.click("#al-cross-switch-btn");
+  await page.waitForURL("https://animeunity.cv/anime/12-one-piece/50574");
+  const originalNotes = state.notes;
+  for (const action of ["Watch 6","Resume 6","Play One Piece"]) {
+    state.notes = action === "Resume 6" ? "[resume:ep=6,t=420,d=1500]" : "";
+    state.directSaturnPlayer = action === "Play One Piece";
+    await page.goto("https://www.animemars.org/");
+    await page.getByRole("button",{name:action,exact:true}).click();
+    await page.waitForURL(saturnPlayer);
+    if (action === "Resume 6") {
+      await page.locator("#al-dock-resume-loading").waitFor();
+      assert.equal(await page.locator("#al-dock-resume-loading").innerText(),"7:00");
+      assert.equal(await requestedResumeTime(page),420,"Saturn Resume seeks to seven minutes");
+    }
+  }
+  state.notes = originalNotes;
+  state.directSaturnPlayer = false;
+  for (const invalid of ["https://untrusted.example/anime/one-piece/ep-6","/anime/one-piece/ep-7"]) {
+    state.saturnPlayLink = invalid;
+    await page.goto("https://animeunity.cv/anime/12-one-piece/50574");
+    await page.click("#al-cross-switch-btn");
+    await page.waitForURL("https://www.animemars.org/anime/one-piece");
+  }
+  state.saturnPlayLink = null;
+  assert.equal(state.mutations.length,shelfMutations);
+  await page.goto("https://animeunity.cv/anime/12-one-piece/50574");
+  state.saturnNoMatch = true;
+  await page.evaluate(() => window.localStorage.removeItem("al_as_map"));
+  await page.click("#al-cross-switch-btn");
+  await page.getByText("Anime unavailable on the other provider").waitFor();
+  assert.equal(page.url(),"https://animeunity.cv/anime/12-one-piece/50574");
+  state.saturnNoMatch = false;
   await page.evaluate(() => {
     window.history.pushState(window.history.state,"","/archivio");
     document.dispatchEvent(new window.Event("inertia:navigate"));
   });
   await page.getByRole("button",{name:"Account menu"}).waitFor();
-  assert.equal(await page.locator("#al-anime-trigger,#al-cross-switch-btn,#al-ep-save").count(),0);
-  // Detail
+  assert.equal(await page.locator("#al-remove,#al-cross-switch-btn,#al-ep-save").count(),0);
   await page.goto("https://animeunity.cv/anime/12-one-piece", { waitUntil: "domcontentloaded" });
-  await page.click("#al-anime-trigger");
   await page.waitForSelector("#al-bar-status");
-  assert.equal(await page.locator(".al-dock-title").getAttribute("href"),"https://anilist.co/anime/21");
+  assert.equal(await page.locator(".dock-series").getAttribute("href"),"https://anilist.co/anime/21");
+  const cancelRemoval = page.waitForEvent("dialog").then(async dialog => {
+    assert.match(dialog.message(),/Remove this anime/);
+    await dialog.dismiss();
+  });
+  await page.getByRole("button",{name:"Remove from AniList",exact:true}).click();
+  await cancelRemoval;
+  assert.equal(state.deleted,undefined);
   await page.getByRole("button",{name:"Account menu"}).click();
-  assert.equal(await page.locator("#al-home-user-pill .panel").innerText(),"Profile Logout");
+  await page.getByRole("link",{name:"Profile"}).waitFor();
+  await page.getByRole("button",{name:"Logout"}).waitFor();
   // Watch Ep 6 (next unwatched when progress=5) -> verify in-dock resume loading chip + AL_RESUME_SEEK + 86% sync
   await page.evaluate(() => {
     window.localStorage.setItem("al_resume_21", JSON.stringify({ ep: 6, time: 420, duration: 1500, percent: 28, updatedAt: Date.now() }));
@@ -348,20 +473,11 @@ try {
   const watchText = await page.locator("#al-control-bar").innerText();
   assert.ok(watchText.includes("AniList 5/1122") && /AnimeUnity\s*6/.test(watchText), "Watch dock displays tracked/max progress and current episode");
   assert.ok(watchText.includes("7:00"), "Watch dock displays in-dock resume loading chip");
-  await page.click("#al-anime-trigger");
   await page.waitForSelector("#al-skip-toggle-btn", { timeout: 10000 });
   await page.waitForSelector(".al-skip-pill-votes .is-upvote", { timeout: 5000 });
-  await page.getByRole("button",{name:"Close anime actions"}).click();
 
   // Verify AL_RESUME_SEEK dispatch when iframe posts AL_PLAYER_READY
-  const resumeSeekTarget = await page.evaluate(async () => {
-    const iframe = document.createElement("iframe");
-    iframe.srcdoc = "<script>window.receivedSeek = null; window.addEventListener('message', e => { if (e.data?.type === 'AL_RESUME_SEEK') window.receivedSeek = e.data.target; }); window.top.postMessage({ type: 'AL_PLAYER_READY', duration: 1500 }, '*');</" + "script>";
-    document.body.appendChild(iframe);
-    await new Promise((r) => setTimeout(r, 1250));
-    return iframe.contentWindow?.receivedSeek ?? null;
-  });
-  assert.equal(resumeSeekTarget, 420, "Opening Ep 6 with saved resume dispatches AL_RESUME_SEEK to 420s");
+  assert.equal(await requestedResumeTime(page),420,"The player receives the saved position");
 
   // Inside intro window [90, 180] with Auto-Skip OFF -> in-dock Skip button appears
   await page.evaluate(() => {
@@ -458,12 +574,10 @@ try {
   assert.equal(rewatchMut, undefined, "Finishing Ep. 1 (>= 85%) of a COMPLETED anime keeps COMPLETED");
 
   // Explicit rewatch and progress corrections.
-  await page.click("#al-anime-trigger");
   await page.click("#al-rewatch");
   const confirmRewatch = page.getByRole("dialog",{name:"Start rewatch?"});
   await confirmRewatch.getByRole("button",{name:"Cancel"}).click();
   assert.equal(state.progress,12);
-  if (!await page.locator("#al-rewatch").isVisible()) await page.click("#al-anime-trigger");
   await page.click("#al-rewatch");
   await confirmRewatch.getByRole("button",{name:"Start rewatch"}).click();
   await page.locator('[aria-label="AniList 0/1122"]').waitFor();
@@ -494,7 +608,6 @@ try {
   await page.locator('[aria-label="AniList 6/1122"]').waitFor();
   assert.equal(state.mutations.length,previous+1);
   assert.equal(state.notes,"Keep this [sync:brother]");
-  await page.click("#al-anime-trigger");
   await page.click("#al-ep-dec");
   await page.locator('[aria-label="AniList 5/1122"]').waitFor();
   const finish = () => page.evaluate(()=>window.postMessage({type:"AL_PLAYBACK_STATE",currentTime:890,duration:1000},"*"));
@@ -526,7 +639,6 @@ try {
   state.buddyNotes = "[resume:ep=6,t=520,d=1500]";
   state.notes = "Keep this [sync:brother] [resume:ep=6,t=240,d=1500]";
   await page.goto("https://animeunity.cv/anime/12-one-piece/50574");
-  await page.click("#al-anime-trigger");
   state.fail = true;
   await page.getByRole("button",{name:"Sync resume"}).click();
   await page.getByText("AniList error: Save failed").waitFor();
@@ -562,19 +674,33 @@ try {
   const layoutErrors = [];
   layoutPage.on("pageerror",err=>layoutErrors.push(err.message));
   await layoutPage.goto("https://animeunity.cv/anime/12-one-piece/50574");
-  await layoutPage.waitForSelector("#al-anime-trigger");
+  await layoutPage.waitForSelector("#al-remove");
   for (const width of [320,375,390,430,768,1024,1440,667]) {
     const height = width === 667 ? 375 : width < 500 ? 640 : 900;
     await layoutPage.setViewportSize({width,height});
     for (const colorScheme of ["light","dark"]) {
       await layoutPage.emulateMedia({colorScheme});
       const surface = await layoutPage.locator("#al-dock-row").evaluate(el=>window.getComputedStyle(el).backgroundColor);
-      assert.equal(surface,colorScheme === "light" ? "rgb(255, 255, 255)" : "rgb(32, 40, 49)");
-      const dock = await layoutPage.locator("#al-dock-row").boundingBox();
-      assert.ok(dock.x >= 0 && dock.x + dock.width <= width && dock.y + dock.height <= height && dock.height < 135);
+      assert.equal(surface,colorScheme === "light" ? "rgb(247, 251, 255)" : "rgb(18, 28, 42)");
+      const dockRow = layoutPage.locator("#al-dock-row");
+      assert.match(await dockRow.evaluate(el=>window.getComputedStyle(el).backgroundImage), /^linear-gradient/);
+      const dock = await dockRow.boundingBox();
+      assert.ok(dock.x >= 0 && dock.x + dock.width <= width && dock.y + dock.height <= height && dock.height < 230, JSON.stringify({width,height,dock}));
+      if (width === 320) {
+        const tools = await layoutPage.locator("#al-dock-aux").boundingBox();
+        assert.ok(tools && tools.x >= 0 && tools.x + tools.width <= width + 0.1
+          && tools.height <= 48, JSON.stringify({width,tools}));
+        const minimize = layoutPage.getByRole("button",{name:"Minimize dock"});
+        await minimize.click();
+        await layoutPage.locator("#al-dock-aux").waitFor({state:"hidden"});
+        const collapsed = await dockRow.boundingBox();
+        assert.ok(collapsed.width < 80, JSON.stringify(collapsed));
+        await layoutPage.getByRole("button",{name:"Expand dock"}).click();
+        await layoutPage.locator("#al-dock-aux").waitFor();
+      }
       if (process.env.AUDIT_SHOTS && [320,1440].includes(width)) {
         await layoutPage.locator("video").evaluateAll(nodes=>nodes.forEach(node=>node.remove()));
-        await layoutPage.screenshot({path:`docs/audit/after-${width}-${colorScheme}.png`});
+        await layoutPage.screenshot({animations:"disabled",path:`${process.env.AUDIT_SHOTS_DIR || "docs/audit"}/after-${width}-${colorScheme}.png`});
       }
       const player = await layoutPage.evaluate(() => {
         let v = document.querySelector("video");
@@ -583,15 +709,13 @@ try {
         return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2) === v;
       });
       assert.equal(player,true,"Provider player remains visible and receives pointer events");
-      await layoutPage.click("#al-anime-trigger");
-      const controls = layoutPage.locator("#al-anime-menu :is(button,input,select,a):visible");
+      const controls = layoutPage.locator("#al-control-bar :is(button,select,a):visible");
       for (const control of await controls.all()) {
         await control.scrollIntoViewIfNeeded();
         const box = await control.boundingBox();
         assert.ok(box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 0.1, JSON.stringify({width,box,control:await control.evaluate(el=>el.outerHTML.slice(0,120))}));
         await control.click({trial:true, timeout:2500});
       }
-      await layoutPage.getByRole("button",{name:"Close anime actions"}).click();
     }
   }
   // Compare identical embedded players with and without userscript injection.
@@ -624,6 +748,95 @@ try {
   }
   await baseline.close();
   assert.deepEqual(layoutErrors,[]);
+  // Every home card is mounted immediately. Filters and mutations work from the shelf.
+  layoutState.homeExtra = [44,45,46].map((id,index) => ({
+    id,mediaId:id,progress:index,updatedAt:100-index,status:"CURRENT",notes:"",
+    media:{id,episodes:12,title:{english:["Orb: On the Movements of the Earth","Frieren: Beyond Journey’s End","Delicious in Dungeon"][index]},status:index === 0 ? "FINISHED" : "RELEASING"}
+  }));
+  layoutState.coverUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQDy4GAAGqAPY9VtdWAAAAAElFTkSuQmCC";
+  layoutState.notes = "[sync:brother] [resume:ep=6,t=300,d=1500]";
+  layoutState.buddyProgress = 5;
+  await layoutPage.setViewportSize({width:320,height:640});
+  await layoutPage.goto("https://animeunity.cv/");
+  const shelfTrack = layoutPage.locator(".track");
+  const cards = shelfTrack.locator("article");
+  await cards.nth(3).waitFor();
+  await cards.first().locator(".card-cover.has-cover > img").waitFor();
+  assert.ok(await cards.first().locator(".card-cover .buddy-badge").isVisible());
+  assert.equal(await cards.count(),4);
+  const twoRows = await cards.evaluateAll(els => els[0].offsetTop !== els[1].offsetTop && els[0].offsetLeft === els[1].offsetLeft);
+  assert.ok(twoRows);
+  const carouselGeometry = await shelfTrack.evaluate(el => ({
+    width:el.clientWidth, scroll:el.scrollWidth, cardWidth:el.firstElementChild.getBoundingClientRect().width
+  }));
+  assert.ok(carouselGeometry.scroll > carouselGeometry.width && carouselGeometry.cardWidth >= 240
+    && carouselGeometry.cardWidth <= carouselGeometry.width,JSON.stringify(carouselGeometry));
+  await layoutPage.setViewportSize({width:640,height:740});
+  const nextColumn = layoutPage.getByRole("button",{name:"More anime"});
+  await nextColumn.click();
+  await layoutPage.getByRole("button",{name:"Previous anime"}).click();
+  await layoutPage.waitForFunction(() => document.getElementById("al-home-continue-watching").shadowRoot.querySelector(".track").scrollLeft <= 1);
+  if (process.env.AUDIT_SHOTS) {
+    for (const width of [320,1440]) {
+      await layoutPage.setViewportSize({width,height:width === 320 ? 640 : 900});
+      for (const colorScheme of ["light","dark"]) {
+        await layoutPage.emulateMedia({colorScheme});
+        await layoutPage.locator(".shelf").screenshot({animations:"disabled",path:`${process.env.AUDIT_SHOTS_DIR || "docs/audit"}/home-${width}-${colorScheme}.png`});
+        if (width === 1440 && colorScheme === "dark") {
+          await cards.first().locator(".card-more").click();
+          await cards.first().screenshot({animations:"disabled",path:`${process.env.AUDIT_SHOTS_DIR || "docs/audit"}/card-actions-desktop.png`});
+          await layoutPage.keyboard.press("Escape");
+        }
+      }
+    }
+  }
+  await layoutPage.setViewportSize({width:320,height:640});
+  const syncFilter = layoutPage.getByRole("button",{name:/^Sync 1$/});
+  await syncFilter.click();
+  assert.equal(await cards.count(),1);
+  await layoutPage.reload();
+  await syncFilter.waitFor();
+  assert.equal(await syncFilter.getAttribute("aria-pressed"),"true");
+  assert.equal(await cards.count(),1);
+  await syncFilter.click();
+  assert.equal(await cards.count(),4);
+  const onePiece = cards.filter({hasText:"One Piece"});
+  await onePiece.getByRole("button",{name:"Clear resume",exact:true}).click();
+  await onePiece.getByRole("button",{name:"Watch 6",exact:true}).waitFor();
+  assert.equal(layoutState.notes,"[sync:brother]");
+  const more = onePiece.getByRole("button",{name:"Actions for One Piece"});
+  await more.press("Enter");
+  const cardPanel = onePiece.locator(".card-panel");
+  if (process.env.AUDIT_SHOTS) {
+    await cardPanel.screenshot({animations:"disabled",path:`${process.env.AUDIT_SHOTS_DIR || "docs/audit"}/card-actions-320.png`});
+  }
+  const correction = await cardPanel.locator("form").evaluate(form =>
+    Array.from(form.children,control => Math.round(control.getBoundingClientRect().top)));
+  assert.equal(new Set(correction).size,1,"Episode correction fits on one row at 320px");
+  const numeric = cardPanel.getByRole("spinbutton",{name:"Watched episodes"});
+  const beforeNumeric = layoutState.mutations.length;
+  await numeric.fill("6");
+  await numeric.press("Enter");
+  await onePiece.getByText("AniList 6/1122",{exact:true}).waitFor();
+  assert.equal(layoutState.mutations.length,beforeNumeric+1);
+  assert.equal(await cardPanel.getByRole("button",{name:"Save",exact:true}).count(),0);
+  assert.equal(layoutState.progress,6);
+  if (!await cardPanel.isVisible()) await more.click();
+  await numeric.fill("7");
+  await numeric.press("Tab");
+  await onePiece.getByText("AniList 7/1122",{exact:true}).waitFor();
+  assert.equal(layoutState.mutations.length,beforeNumeric+2);
+  if (!await cardPanel.isVisible()) await more.click();
+  await cardPanel.getByRole("button",{name:"brother",exact:true}).click();
+  await layoutPage.getByRole("searchbox",{name:"Search Buddy"}).waitFor();
+  await layoutPage.getByRole("button",{name:"Remove buddy"}).click();
+  await onePiece.locator(".buddy-badge").waitFor({state:"hidden"});
+  assert.equal(layoutState.notes,"");
+  if (!await cardPanel.isVisible()) await more.click();
+  layoutPage.once("dialog", dialog => dialog.accept());
+  await cardPanel.getByRole("button",{name:"Remove from AniList"}).click();
+  await onePiece.waitFor({state:"detached"});
+  assert.equal(layoutState.deleted,100);
   await layout.close();
   const budget = await browser.newContext();
   const budgetState = { ...state, notes: "", status: "CURRENT", progress: 5, mutations: [] };
@@ -665,7 +878,7 @@ try {
   for (const colorScheme of ["dark","light"]) {
     await friend.emulateMedia({colorScheme});
     const surface = await friend.locator(".al-friend-bar").evaluate(el=>window.getComputedStyle(el).backgroundColor);
-    assert.equal(surface,colorScheme === "light" ? "rgb(255, 255, 255)" : "rgb(32, 40, 49)");
+    assert.equal(surface,colorScheme === "light" ? "rgb(247, 251, 255)" : "rgb(18, 28, 42)");
   }
   await friend.locator(".al-btn-arrow").click();
   await friend.locator('[data-status="COMPLETED"].al-drop-opt').click();

@@ -1,0 +1,22 @@
+name: Feature request
+description: Feature request for a userscript or project tooling
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Keep credentials and personal information private. See SECURITY.md for sensitive issues.
+  - type: textarea
+    attributes:
+      label: User scenario and affected scripts
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Desired behavior and boundaries
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How to verify success
+    validations:
+      required: true

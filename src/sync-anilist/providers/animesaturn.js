@@ -110,7 +110,7 @@ export class AnimeSaturnProvider extends BaseProvider {
     }
 
     // Fallback: check cached mapping in storage
-    const slugMatch = window.location.pathname.match(/\/anime\/([^/]+)/i);
+    const slugMatch = window.location.pathname.match(/^\/(?:anime|episode)\/([^/]+)/i);
     const currentSlug = slugMatch ? slugMatch[1] : null;
     if ((!anilistId || !malId) && currentSlug) {
       const rawMap = Storage.get("al_as_map");
@@ -151,7 +151,7 @@ export class AnimeSaturnProvider extends BaseProvider {
    * @returns {Promise<{ anilistId: number|null, malId: number|null }|null>}
    */
   async fetchRemoteMetadata() {
-    const slugMatch = window.location.pathname.match(/\/anime\/([^/]+)/i);
+    const slugMatch = window.location.pathname.match(/^\/(?:anime|episode)\/([^/]+)/i);
     const currentSlug = slugMatch ? slugMatch[1] : null;
     if (!currentSlug) return null;
 
