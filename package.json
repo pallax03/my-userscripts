@@ -11,9 +11,11 @@
     "lint": "eslint src/ scripts/ tests/",
     "test": "node --test tests/*.test.js",
     "test:e2e": "node scripts/test-browsers.mjs",
-    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
+    "prepare": "git config --get core.hooksPath >/dev/null 2>&1 || git config --local core.hooksPath .githooks || true",
     "sync:icloud": "node scripts/build.mjs --sync-icloud",
-    "check": "npm run lint && npm test && npm run build && npm run validate && npm run test:e2e"
+    "check": "npm run check:fast && npm run build -- --public && npm run validate && npm run test:e2e",
+    "test:coverage": "node --experimental-test-coverage --test tests/*.test.js",
+    "check:fast": "npm run lint && npm test"
   },
   "repository": {
     "type": "git",
@@ -36,5 +38,8 @@
     "sass": "^1.107.0",
     "vite": "^8.3.5",
     "vite-plugin-monkey": "^8.1.1"
+  },
+  "engines": {
+    "node": "^22.13.0 || >=24"
   }
 }

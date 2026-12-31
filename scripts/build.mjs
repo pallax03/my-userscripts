@@ -8,8 +8,9 @@ import { scripts, files, version } from "./release-info.mjs";
 import { syncToICloud } from "./sync-icloud.mjs";
 import { validClient } from "../src/shared/anilist/config.js";
 
-if (!process.env.CI && fs.existsSync(".env")) process.loadEnvFile();
-const safari = !process.env.CI && !!process.env.SAFARI_USERSCRIPTS_ICLOUD_DIR?.trim();
+const local = !process.env.CI && !process.argv.includes("--public");
+if (local && fs.existsSync(".env")) process.loadEnvFile();
+const safari = local && !!process.env.SAFARI_USERSCRIPTS_ICLOUD_DIR?.trim();
 if (process.argv.includes("--sync-icloud") && !safari) {
   throw new Error("Run locally with SAFARI_USERSCRIPTS_ICLOUD_DIR set to a directory");
 }

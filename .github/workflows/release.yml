@@ -1,6 +1,11 @@
 name: Release
 on:
   workflow_call:
+    secrets:
+      APP_ID:
+        required: true
+      APP_PRIVATE_KEY:
+        required: true
 
 concurrency:
   group: production-release
@@ -29,19 +34,13 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = "$GITHUB_SHA"
           tag=v$(node -p "require('./package.json').version")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if ! gh release view v1.0.0 >/dev/null 2>&1; then
-            test "$tag" = v1.0.0
-            echo "first=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/create-github-app-token@v3
         id: app
-        if: steps.version.outputs.first != 'true'
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5
         id: please
-        if: steps.version.outputs.first != 'true'
         with:
           token: ${{ steps.app.outputs.token }}
           target-branch: master
@@ -52,16 +51,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          FIRST: ${{ steps.version.outputs.first }}
         run: |
-          if [ "$FIRST" = true ]; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file CHANGELOG.md _site/dist/*
-          elif gh release view "$TAG" >/dev/null 2>&1; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" || exit 0
-            gh release upload "$TAG" _site/dist/* --clobber
-          else
-            exit 0
-          fi
+          # A regular push still has the previous release version.
+          target=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          test "$target" = "$TAG" || exit 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" || exit 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = "$GITHUB_SHA"
+          (cd _site/dist && sha256sum --check SHA256SUMS)
+          gh release upload "$TAG" _site/dist/* --clobber
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         if: steps.publish.outputs.tag

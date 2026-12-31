@@ -77,8 +77,8 @@ try {
       assert.equal(await page.evaluate(() => window.localStorage.length),0);
       assert.ok(await fits());
       await page.setViewportSize({width:1366,height:840});
-      await page.click("#next");
-      await page.waitForURL(SITE);
+      await page.locator("#next").click({noWaitAfter:true});
+      await page.waitForURL(SITE, {waitUntil:"domcontentloaded", timeout:15000});
       await page.locator("#reset").waitFor();
       assert.equal(await page.getByText(count === 1 ? "Collegato" : "Connected",{exact:true}).count(),count);
       await page.reload();
@@ -89,8 +89,8 @@ try {
       await page.click("#next");
       await page.getByRole("link",{name:"Authorize",exact:true}).click();
       await page.getByRole("heading",{name:count === 1 ? "Collegamento incompleto" : "Connection incomplete"}).waitFor();
-      await page.click("#next");
-      await page.waitForURL(SITE);
+      await page.locator("#next").click({noWaitAfter:true});
+      await page.waitForURL(SITE, {waitUntil:"domcontentloaded", timeout:15000});
       page.once("dialog", dialog => dialog.accept());
       await page.click("#reset");
       await page.locator("#reset").waitFor({state:"hidden"});

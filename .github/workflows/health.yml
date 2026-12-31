@@ -1,0 +1,41 @@
+name: Public release and dependencies
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare Pages with the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=https://pallax03.github.io/my-userscripts
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir release
+          (cd release && sha256sum -c SHA256SUMS)
+          for asset in release/*; do
+            curl -fsS --retry 2 "$base/dist/${asset##*/}" | cmp - "$asset"
+          done
+          for page in index.html oauth/index.html; do
+            curl -fsS --retry 2 "$base/$page" | grep -F "$tag" >/dev/null
+          done
+          echo "Pages matches $tag downloads" >> "$GITHUB_STEP_SUMMARY"
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - run: npm audit --audit-level=high

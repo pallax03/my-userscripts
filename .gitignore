@@ -1,6 +1,5 @@
 .DS_Store
 *.local
-*.html
 node_modules/
 
 # Track only userscript distribution bundles in dist
@@ -14,5 +13,4 @@ dist/*
 
 GEMINI.md
 .logs/
-!src/pages/*.html
 _site/
